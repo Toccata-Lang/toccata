@@ -679,8 +679,18 @@ void varArg(Term trm, Term ref, Term args, NativeArgs *argsStruct) {
       swap(trmLoc, newArg);
       freePair(termLoc(retry));
 
+      if (discardCount >= 3)
+	subGraph("retrying", newArgs, 0);
+
       // so retry the original APP/REF redex
       pushRedex(newArgs, ref);
+    } else {
+      interact(newArgs, newTerm(SUP, 1, termLoc(retry)));
+      if (discardCount >= 3) {
+	subGraph("var done", get(trmLoc), 0);
+	printTerm("final", get(trmLoc));
+	// pb();
+      }
     }
     break;
 
@@ -890,6 +900,9 @@ void subNul(Term neg, Term pos) {
 // ERA/SUP interaction: ERA connects to SUP principal
 // After: two ERAs connect to SUP's ports (x and y erased)
 void eraSup(Term neg, Term pos) {
+  if (termLab(pos) == 1)
+    BOOM("eraSup");
+
   interact(ERA, newTerm(VAR, 0, portLoc(1, pos)));
   interact(ERA, newTerm(VAR, 0, portLoc(2, pos)));
 }
@@ -902,6 +915,9 @@ void eraVal(Term neg, Term pos) {
 // After: both DUP aux ports connect to NUL (a and b erased)
 // DUP/NUL and DUP/NUM: both ports get the positive term
 void dupLeaf(Term neg, Term pos) {
+  if (termLab(neg) == 1)
+    BOOM("dupLeaf");
+
   if (termTag(pos) == VAL)
     incRef(pos, 1);
   move(portLoc(1, neg), pos);
@@ -1051,8 +1067,43 @@ Term makeLazyDup(Lab lb, Term arg) {
   return dp;
 }
 
+Term getVar(Term var) {
+  if (termTag(var) == VAR)
+    return getVar(get(termLoc(var)));
+  else
+    return var;
+}
+
 // distribute a negative through a SUP
 void negSup(Term neg, Term sup) {
+  if (termLab(sup) == 1) {
+    switch(termTag(neg)) {
+    case APP: {
+      printTerm("NEG", neg);
+      Term arg = getVar(get(portLoc(1, neg)));
+      interact(newTerm(DUP, termLab(sup), termLoc(sup)), arg);
+
+      Term cont = getVar(get(portLoc(2, neg)));
+      if (termTag(cont) != LAZ)
+	interact(cont, sup);
+    }
+      break;
+
+    case OPX:
+      BOOM("negSup");
+      break;
+      
+    case OPY:
+      BOOM("negSup");
+      break;
+      
+    default:
+      BOOM("negSup");
+      break;
+    }
+    return;
+  }
+
   Term tm1 = take(portLoc(1, sup));
   Term tm2 = take(portLoc(2, sup));
   if (termTag(tm1) == NUL) {
@@ -1086,6 +1137,9 @@ void negSup(Term neg, Term sup) {
 }
 
 void dupLam(Term dup, Term lam) {
+  if (termLab(dup) == 1)
+    BOOM("dupLam");
+
   if (get(portLoc(1, dup)) == ERA) {
     take(portLoc(1, dup));
     move(portLoc(2, dup), lam);
@@ -1117,6 +1171,9 @@ void dupLam(Term dup, Term lam) {
 // - Same label: annihilation — aux ports rewired, both nodes consumed
 // - Different labels: commutation/expansion — new SUP + LAZ/DUP chains
 void dupSup(Term dup, Term sup) {
+  if (termLab(dup) == 1 || termLab(sup) == 1)
+    BOOM("dupSup");
+
   Lab dupLab = termLab(dup);
   Lab supLab = termLab(sup);
 
@@ -1249,6 +1306,27 @@ void negVar(Term neg, Term var) {
   return;
 }
 
+void dupSub(Term dup, Term sub) {
+  if (termLab(dup) == 1) {
+    if (termLab(sub) > 0 && termLoc(dup) == termLoc(sub)) {
+      BOOM("Found it!!");
+      interact(sub, NUL);
+    }
+  } else {
+    printTerm("DUP", dup);
+    printTerm("SUB", sub);
+    badrdx(dup, sub);
+  }
+}
+
+void dupVar(Term dup, Term pos) {
+  if (termLab(dup) == 1) {
+    interact(dup, get(termLoc(pos)));
+    return;
+  }
+  negVar(dup, pos);
+}
+
 void nop(Term app, Term ref) {
 }
 
@@ -1357,10 +1435,15 @@ void printRawTerm(Term t) {
     case ERA:
     case I60:
     case F60:
-    case SUB:
       fprintf(stderr, "%s %x", tagStr(tag), lab);
       break;
 
+    case SUB:
+      if (lab > 0) {
+	fprintf(stderr, "%s %x %.3lx", tagStr(tag), lab, (t >> (TAG_SIZE + LAB_SIZE)));
+      } else
+	fprintf(stderr, "%s %x", tagStr(tag), lab);
+      break;
     case VAL:
       fprintf(stderr, "%s %llx", tagStr(tag), t & ~VAL_MASK);
       break;
@@ -1542,14 +1625,15 @@ void hvmInit(u64 size) {
   interactions[ERA][VAL] = &eraVal;
   interactions[APP][VAL] = &appVal;
   interactions[DUP][VL1] = &dupLeaf;
-  interactions[ERA][VL1] = &eraLeaf;
+  interactions[ERA][VL1] = &eraVal;
   interactions[APP][VL1] = &appVal;
   interactions[APP][REF] = &appRef;
   interactions[APP][VAR] = &negVar;
   interactions[OPX][VAR] = &negVar;
   interactions[OPY][VAR] = &negVar;
-  interactions[DUP][VAR] = &negVar;
+  interactions[DUP][VAR] = &dupVar;
   interactions[DUP][REF] = &dupLeaf;
+  interactions[DUP][SUB] = &dupSub;
   interactions[ERA][REF] = &nop;
 
   // Initialize mutex for thread-safe redex operations
@@ -1619,8 +1703,8 @@ void checkBuff() {
   }
   if (leaks) {
     fprintf(stderr, "\nLeaked pairs!! %u\n", leaks);
-    pb();
-    pr();
+    // pb();
+    // pr();
     // BOOM("Leak pairs");
   }
 }

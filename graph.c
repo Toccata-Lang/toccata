@@ -121,8 +121,12 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
       if (gn->node == treeNode) {
 	if (nodeNum == 65536) {
 	  while (termTag(tree) == VAR) {
-	    tree = get(termLoc(tree));
-	    treeNode = termLoc(tree) & 0xFFFFFFFE;
+	    Term newTree = get(termLoc(tree));
+	    if (termTag(newTree) == VAR) {
+	      tree = newTree;
+	      treeNode = termLoc(tree) & 0xFFFFFFFE;
+	    } else
+	      break;
 	  }
 	  fprintf(dotFile, "x%d_0 [label=\"\", shape=plaintext, height=0, width=0, peripheries=0]\n",
 		  graphNum);
@@ -240,7 +244,7 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
     case LAM:
     case APP: {
       Lab lab = termLab(tree);
-      if (t == DUP || t == SUP || t == LAM) {
+      if (t == DUP || t == SUP || t == LAM || t == APP || t == LAZ) {
 	snprintf(xLbl, 95, "%x:\n%d", nodeNum, lab);
       } else
 	snprintf(xLbl, 95, "%x:", nodeNum);
