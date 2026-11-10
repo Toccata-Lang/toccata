@@ -400,3 +400,5 @@ void hvmVectFn(Term ref, Term args);
 void exitProg(Term ref, Term args);
 void graphFn(Term ref, Term args);
 void collapseFn(Term ref, Term args);
+
+extern unsigned discardCount;

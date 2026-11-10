@@ -653,6 +653,10 @@ Term argsNet(NativeArgs *args) {
 
 void varArg(Term trm, Term ref, Term args, NativeArgs *argsStruct) {
   Location trmLoc = termLoc(trm);
+  if (discardCount >= 3) {
+    subGraph("varArg trm", trm, 0);
+    subGraph("varArg args", args, 0);
+  }
   Term val = get(trmLoc);
   switch(termTag(val)) {
   case LAZ:
@@ -685,7 +689,7 @@ void varArg(Term trm, Term ref, Term args, NativeArgs *argsStruct) {
       // so retry the original APP/REF redex
       pushRedex(newArgs, ref);
     } else {
-      interact(newArgs, newTerm(SUP, 1, termLoc(retry)));
+      // interact(newArgs, newTerm(SUP, 1, termLoc(retry)));
       if (discardCount >= 3) {
 	subGraph("var done", get(trmLoc), 0);
 	printTerm("final", get(trmLoc));
@@ -847,6 +851,8 @@ void eraLeaf(Term neg, Term pos) {
 // ERA/LAM interaction: ERA connects to LAM principal
 // After: ERA → port1, NUL → port2, body is erased
 void eraLam(Term neg, Term pos) {
+  if (discardCount >= 3)
+    subGraph("ERA", pos, 0);
   Term body = take(portLoc(2, pos));
   interact(ERA, body);
   move(portLoc(1, pos), NUL);
@@ -900,6 +906,9 @@ void subNul(Term neg, Term pos) {
 // ERA/SUP interaction: ERA connects to SUP principal
 // After: two ERAs connect to SUP's ports (x and y erased)
 void eraSup(Term neg, Term pos) {
+  if (discardCount >= 3)
+    subGraph("ERA", pos, 0);
+
   if (termLab(pos) == 1)
     BOOM("eraSup");
 
@@ -908,6 +917,8 @@ void eraSup(Term neg, Term pos) {
 }
 
 void eraVal(Term neg, Term pos) {
+  if (discardCount >= 3)
+    subGraph("ERA", pos, 0);
   dec_and_free(pos, 1);
 }
 

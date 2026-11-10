@@ -106,6 +106,9 @@ typedef u32 Tag; // Tag is now just an unsigned integer
 #define OP_LSH 0x0E
 #define OP_RSH 0x0F
 
+// Reserved DUP labels
+#define LEAK_PROBE 1
+
 
 #define MAX_ARGS 15
 typedef struct {
