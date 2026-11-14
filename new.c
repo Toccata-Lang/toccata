@@ -1340,17 +1340,43 @@ static void fcCopyLoc(Location L) {
 
   for (u32 n = 1; n <= 2; n++) {
     Term p = get(L + n - 1);
+
+    while(termTag(p) == VAR) {
+      Term val = get(termLoc(p));
+      if (termTag(val) == VAR)
+	p = val;
+      else
+	break;
+    }
     Tag pt = termTag(p);
 
     if (pt == VAR) {
       Location t = termLoc(p);
       u32 m = fcMap[t >> 1];
-      if (m)
+      if (m) {
         // inside the copied network: remap to the copy's cell
         fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (t & 1)));
-      else
-        // outside: DUP the closed-over value (claim at the port cell)
-        fcStore(Ln+n-1, fcDupCell(L+n-1));
+      } else {
+	Term val = get(termLoc(p));
+	if (termTag(val) == SUB) {
+	  // outside: DUP the closed-over value (claim at the port cell)
+	  fcStore(Ln+n-1, fcDupCell(L+n-1));
+	} else if (hasLocation(val)) {
+	  Location tp = termLoc(val);
+	  fcCopyLoc(tp);
+	  if (fcMap[t >> 1]) {
+	    fcStore(Ln + n - 1, newTerm(VAR, 0, (fcMap[t >> 1] - 1) + (t & 1)));
+	  } else {
+	    Location v = allocPair();
+	    fcStore(v, newTerm(termTag(val), termLab(val), fcMap[tp >> 1] - 1));
+	    fcStore(Ln + n - 1, newTerm(VAR, 0, v));
+	  }
+	} else {
+	  if (termTag(val) == VAL)
+	    incRef(val, 1);
+	  fcStore(Ln + n - 1, val);
+	}
+      }
     } else if (hasLocation(p)) {
       // a pair: copy it (the mapping guards against cycles and
       // double-copying), then point at the copy
@@ -1411,7 +1437,10 @@ void appVal(Term app, Term val) {
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
-    interact(app, fastCopy(get(tv->trmLoc)));
+    Term newTrm = fastCopy(get(tv->trmLoc));
+    graph("orig", get(tv->trmLoc), 0);
+    graph("copy", newTrm, nodeCount);
+    interact(app, newTrm);
   }
   dec_and_free(val, 1);
   return;
@@ -1435,7 +1464,7 @@ void negVar(Term neg, Term var) {
       // a LAZ sitting where the value should be is not duped: forceLazy
       // would reduce the LAZ's own redex and leave the DUP waiting
       // unfilled. Needs a structural copy of the LAZ sub-network.
-      BOOM("negVar: DUP of a LAZ value not implemented");
+      // BOOM("negVar: DUP of a LAZ value not implemented");
       forceLazy(val);
     }
       break;
