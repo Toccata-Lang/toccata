@@ -3256,8 +3256,6 @@ void graphFn(Term ref, Term args) {
 
 // collapseFn - collapses a superposition with the given function
 void collapseFn(Term ref, Term args) {
-  if (discardCount >= 3)
-    subGraph("collapse", args, 0);
   NativeArgs argsStruct = {0, {}};
   args = strictArgs(ref, args, 1, &argsStruct);
   if (argsStruct.count != 1) {
@@ -3370,10 +3368,7 @@ void freeGlobal(Term p) {
   interact(ERA, p);
 }
 
-unsigned discardCount = 0;
-
 void discardFn(Term ref, Term args) {
-  discardCount++;
   Term arg = take(portLoc(1, args));
   switch(termTag(arg)) {
   case NUL:
@@ -3394,15 +3389,8 @@ void discardFn(Term ref, Term args) {
   default: {
     swap(portLoc(1, args), arg);
     NativeArgs arityArgs = {0, {}};
-    if (discardCount == 3) {
-      fprintf(stderr, "discarding: %p\n", (void *)args);
-      subGraph("discarding ", args, 0);
-    }
     args = strictArgs(ref, args, 1, &arityArgs);
     Term result = NUL;
-    if (discardCount == 3) {
-      subGraph("waiting ", arg, 0);
-    }
     if (arityArgs.count == 1) {
       dec_and_free(arityArgs.args[0], 1);
       freePair(portLoc(1, args));
