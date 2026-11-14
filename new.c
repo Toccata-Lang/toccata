@@ -1706,6 +1706,7 @@ void checkBuff() {
   }
   if (leaks) {
     fprintf(stderr, "\nLeaked pairs!! %u\n", leaks);
+    printf("\nLeaked pairs!! %u\n", leaks);
     // pb();
     // pr();
     // BOOM("Leak pairs");
