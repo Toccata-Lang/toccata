@@ -1241,6 +1241,161 @@ unsigned newDupLabel() {
   return dupLabel++;
 }
 
+// ---------------------------------------------------------------------------
+// fastCopy: structural copy of a term network.
+//
+// 'root' is a term of the network to copy (typically the LAM pair held by a
+// multi-ref TermVal in appVal, but any pair or leaf works).  A fresh copy of
+// the whole connected sub-network is allocated:
+//
+//   - every pair reachable from 'root' (through pair terms and VAR
+//     indirections, following both polarities) is allocated anew
+//   - a VAR that points inside the copied network is remapped to the
+//     corresponding cell of the copy
+//   - a VAR pointing outside the network is NOT shared: fcDupCell DUPs the
+//     closed-over value, the original's reference is left resolving through
+//     port 1 of the new DUP, and the copy's port gets a VAR to port 2
+//   - leaves are shared, not copied: I60/F60/REF/NUL/ERA/SUB are written
+//     into the copy as-is; a VAL in a copied port gets incRef'd (the copy
+//     holds a new reference)
+//   - holes stay holes: a bare SUB (or ERA) sitting in a port is reproduced
+//     as-is, so the copy's holes are fresh
+//   - cycles terminate: a pair's location is recorded in the mapping before
+//     its ports are copied, so self-referential structures (LAZ <-> APP,
+//     lazy-DUP loops) are handled
+//   - the original network is only read (get), except for the atomic claim
+//     swaps in fcDupCell
+//
+// The copy is a depth-first recursion: the pairs currently being copied are
+// the call stack, so no separate worklist is needed.  Stack depth equals
+// graph depth (source nesting + argument chains), which is small compared
+// to the pthread stack.
+//
+// Returns the copy of 'root' (same tag/label, new location).  For a leaf
+// root, returns the root itself (VAL incRef'd).
+//
+// The mapping table is per-thread scratch space, so fastCopy is safe to
+// call from different threads but is not re-entrant within one thread.
+
+__thread u32 *fcMap = NULL;   // old pair base >> 1 -> new pair base + 1 (0 = unmapped)
+__thread u32 fcMapSize = 0;
+
+static void fcStore(Location loc, Term term) {
+#ifdef NON_ATOMIC
+  nodeBuff[loc] = term;
+#else
+  atomic_store_explicit(&nodeBuff[loc], term, memory_order_relaxed);
+#endif
+}
+
+// fcDupCell: the copy needs its own reference to the value that the
+// original's port cell 'c' references (outside the network being copied);
+// sharing it would let the copy and the original consume the same cell.
+//
+// The claim is a single atomic swap of 'c', so there is no read-then-act
+// race: whatever the swap displaces is what gets DUP'd.  After the claim,
+// the original's port resolves through port 1 of the fresh DUP 'd', and
+// the returned term points at port 2.  interact(d, cur) dispatches on what
+// 'c' actually held at claim time:
+//
+//   - a value (leaf / LAM / SUP / VAL): dupLeaf/dupLam/dupSup fills both
+//     ports immediately
+//   - a VAR: negVar follows the chain and splices 'd' into the terminal
+//     cell; a value there fills 'd', a hole there is where 'd' waits for
+//     the filler's move() to displace it and queue (d, V)
+//   - a LAZ: BOOMs until DUP/LAZ is implemented (see negVar)
+//   - a bare SUB: the port was a hole at claim time; a deferred redex is
+//     planted in the cell that will interact the filler's value with 'd'
+//     when it arrives, so the copy gets its own reference through port 2
+//
+// Returns the term to write into the copy's port: always a VAR to port 2
+// of 'd'.
+static Term fcDupCell(Location c) {
+  Term d = makePair(DUP, newDupLabel(), SUB, SUB);
+  Term cur = swap(c, newTerm(VAR, 0, portLoc(1, d)));
+  if (cur == SUB) {
+    // the cell was a hole: plant a deferred redex so the value that
+    // fills it interacts with 'd'
+    Term retry = makePair(SUB, 5, d, SUB);
+    cur = swap(c, retry);
+    if (cur != SUB) {
+      // the hole was filled between the two swaps
+      freePair(termLoc(retry));
+      interact(d, cur);
+    }
+    return newTerm(VAR, 0, portLoc(2, d));
+  } else {
+    interact(d, cur);
+    return newTerm(VAR, 0, portLoc(2, d));
+  }
+}
+
+// copy the pair at 'L'
+static void fcCopyLoc(Location L) {
+  if (fcMap[L >> 1]) {
+    return;
+  }
+  Location Ln = allocPair();   // the copy of pair L
+  fcMap[L >> 1] = Ln + 1;
+
+  for (u32 n = 1; n <= 2; n++) {
+    Term p = get(L + n - 1);
+    Tag pt = termTag(p);
+
+    if (pt == VAR) {
+      Location t = termLoc(p);
+      u32 m = fcMap[t >> 1];
+      if (m)
+        // inside the copied network: remap to the copy's cell
+        fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (t & 1)));
+      else
+        // outside: DUP the closed-over value (claim at the port cell)
+        fcStore(Ln+n-1, fcDupCell(L+n-1));
+    } else if (hasLocation(p)) {
+      // a pair: copy it (the mapping guards against cycles and
+      // double-copying), then point at the copy
+      Location t = termLoc(p);
+      fcCopyLoc(t);
+      fcStore(Ln + n - 1, newTerm(pt, termLab(p), fcMap[t >> 1] - 1));
+    } else {
+      // a leaf: share it (a VAL needs a fresh ref for the copy)
+      if (pt == VAL)
+        incRef(p, 1);
+      fcStore(Ln + n - 1, p);
+    }
+  }
+}
+
+Term fastCopy(Term root) {
+  // follow VAR chains at the root (read-only)
+  while (termTag(root) == VAR)
+    root = get(termLoc(root));
+
+  Tag rootTag = termTag(root);
+
+  // a leaf root is shared, not copied
+  if (!hasLocation(root)) {
+    if (rootTag == VAL)
+      incRef(root, 1);
+    return root;
+  }
+
+  // (re)build the mapping table for this call
+  if (!fcMap) {
+    if (!buffSize)
+      BOOM("fastCopy: called before hvmInit");
+    fcMapSize = buffSize >> 1;
+    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
+    if (!fcMap)
+      BOOM("fastCopy: calloc");
+  }
+  memset(fcMap, 0, fcMapSize * sizeof(u32));
+
+  Location rootLoc = termLoc(root);
+  fcCopyLoc(rootLoc);
+  return newTerm(rootTag, termLab(root), fcMap[rootLoc >> 1] - 1);
+}
+
 void appVal(Term app, Term val) {
   if (((Value *)val)->type != TermType) {
     char msg[200];
@@ -1254,13 +1409,9 @@ void appVal(Term app, Term val) {
       trm = take(termLoc(trm));
     interact(app, trm);
   } else {
-    Term dup = makePair(DUP, newDupLabel(), SUB, app);
-    Term trm = swap(tv->trmLoc, newTerm(VAR, 0, portLoc(1, dup)));
-    // TODO: make sure we correctly handle SUB/VAR, etc.
-    // aka, a race condition
-    if (termTag(trm) == VAR)
-      trm = take(termLoc(trm));
-    interact(dup, trm);
+    // multi-ref closure: this application gets its own structural copy of
+    // the whole network; the original stays in tv->trmLoc for the others
+    interact(app, fastCopy(get(tv->trmLoc)));
   }
   dec_and_free(val, 1);
   return;
@@ -1281,6 +1432,10 @@ void negVar(Term neg, Term var) {
       break;
 
     case LAZ: {
+      // a LAZ sitting where the value should be is not duped: forceLazy
+      // would reduce the LAZ's own redex and leave the DUP waiting
+      // unfilled. Needs a structural copy of the LAZ sub-network.
+      BOOM("negVar: DUP of a LAZ value not implemented");
       forceLazy(val);
     }
       break;
@@ -1310,14 +1465,6 @@ void dupSub(Term dup, Term sub) {
     printTerm("SUB", sub);
     badrdx(dup, sub);
   }
-}
-
-void dupVar(Term dup, Term pos) {
-  if (termLab(dup) == 1) {
-    interact(dup, get(termLoc(pos)));
-    return;
-  }
-  negVar(dup, pos);
 }
 
 void nop(Term app, Term ref) {
@@ -1624,7 +1771,7 @@ void hvmInit(u64 size) {
   interactions[APP][VAR] = &negVar;
   interactions[OPX][VAR] = &negVar;
   interactions[OPY][VAR] = &negVar;
-  interactions[DUP][VAR] = &dupVar;
+  interactions[DUP][VAR] = &negVar;
   interactions[DUP][REF] = &dupLeaf;
   interactions[DUP][SUB] = &dupSub;
   interactions[ERA][REF] = &nop;
