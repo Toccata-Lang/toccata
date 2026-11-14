@@ -132,6 +132,9 @@ char hasLocation(Term tree) {
 
     // Allow SUB terms to have locations
   case SUB:
+    return termLab(tree) > 1;
+    break;
+
   default:
     return 1;
     break;
@@ -173,6 +176,8 @@ void pushRedex(Term neg, Term pos) {
     // shutdown the threads
     neg = 0;
   else if (isPositive(neg) || isNegative(pos)) {
+    printTerm("bad neg", neg);
+    printTerm("bad pos", pos);
     BOOM("bad redex");
     // } else if (interactions[termTag(neg)][termTag(pos)] == &badrdx) {
     // BOOM("bad redex");
@@ -653,10 +658,7 @@ Term argsNet(NativeArgs *args) {
 
 void varArg(Term trm, Term ref, Term args, NativeArgs *argsStruct) {
   Location trmLoc = termLoc(trm);
-  if (discardCount >= 3) {
-    subGraph("varArg trm", trm, 0);
-    subGraph("varArg args", args, 0);
-  }
+
   Term val = get(trmLoc);
   switch(termTag(val)) {
   case LAZ:
@@ -683,18 +685,8 @@ void varArg(Term trm, Term ref, Term args, NativeArgs *argsStruct) {
       swap(trmLoc, newArg);
       freePair(termLoc(retry));
 
-      if (discardCount >= 3)
-	subGraph("retrying", newArgs, 0);
-
       // so retry the original APP/REF redex
       pushRedex(newArgs, ref);
-    } else {
-      // interact(newArgs, newTerm(SUP, 1, termLoc(retry)));
-      if (discardCount >= 3) {
-	subGraph("var done", get(trmLoc), 0);
-	printTerm("final", get(trmLoc));
-	// pb();
-      }
     }
     break;
 

@@ -194,7 +194,7 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
 	char lbl[30];
 	Value *v = (Value *)tree;
 	if (v->type == TermType) {
-	  sprintf(lbl, "TermVal %d", v->refs);
+	  sprintf(lbl, "V %d", v->refs);
 	  fprintf(dotFile, noOutline, graphNum, nodeNum, lbl);
 
 	  TermVal *tv = (TermVal *)tree;
@@ -307,7 +307,30 @@ unsigned graphDown(char *title, Term root, unsigned currNodeCount, unsigned grap
     otherNodes = buffEnd;
 
   //*
-  if (termTag(root) == LAM) {
+  switch(termTag(root)) {
+  case DUP:
+  case SUP: {
+    unsigned rootNode = graphSubDown(graphNum, 65536, root);
+    fprintf(dotFile, "}\n");
+    return rootNode;
+  }
+    break;
+
+  case ERA: {
+    fprintf(dotFile, eraseFormat, graphNum, nodeCount);
+    fprintf(dotFile, "}\n");
+    return nodeCount++;
+  }
+    break;
+
+  case NUL: {
+    fprintf(dotFile, noOutline, graphNum, nodeCount, "NUL");
+    fprintf(dotFile, "}\n");
+    return nodeCount++;
+  }
+    break;
+
+  case LAM: {
     unsigned nodeNum = otherNodes++;
     Location rootNode = termLoc(root);
     Lab rootLab = termLab(root);
@@ -353,12 +376,17 @@ unsigned graphDown(char *title, Term root, unsigned currNodeCount, unsigned grap
     downBranch(root, 2,graphNum, nodeNum);
     fprintf(dotFile, "}\n");
     return nodeNum;
-  } else
-  // */
-  {
-    unsigned rootNode = graphSubDown(graphNum, 65536, root);
-    fprintf(dotFile, "}\n");
-    return rootNode;
+  }
+    break;
+
+  default:
+    // */
+    {
+      unsigned rootNode = graphSubDown(graphNum, 65536, root);
+      fprintf(dotFile, "}\n");
+      return rootNode;
+    }
+    break;
   }
 }
 
