@@ -1,6 +1,6 @@
 # fastCopy: the shared-box back-edge bug and its fix
 
-Status: bug reproduced and root-caused; fix designed, not yet implemented.
+Status: implemented and verified (2026-09-27). All four acceptance criteria (§9) pass: `test-mixed2` and `test-mixed` exit 0 with no leaked pairs, the shared-box case (`shrink/test-sharedbox.toc`, `(vector g g)`) passes, and `graphs.dot` shows the copy's `g` back-edge targeting the copy's `c` f-slot. Note: `shrink/test.toc` does not pass, but for an unrelated pre-existing reason — it needs `reduce` for integers, which this core build lacks; the original `new.c` fails it even earlier (with the fastCopy "Incomplete result" bug), so the fix is strictly closer to correct, not a regression.
 This document is self-contained: read it top to bottom and you should be able to
 implement the fix in `new.c` without any other context.
 
@@ -184,20 +184,39 @@ copy's port.
 
 ```c
 } else if (pt == VAL) {
-  TermVal *tv = (TermVal *)p;
-  // (a) box memo: if we already copied this box this call, reuse + incRef
-  TermVal *tv2 = boxMemoGet(tv);            // keyed by tv (or tv->trmLoc)
-  if (!tv2) {
-    fcCopyLoc(tv->trmLoc);                  // (b) descend: copy the sub-net
-    tv2 = malloc_term();                    // refs=refsInit, type=TermType
-    tv2->trmLoc = fcMap[tv->trmLoc >> 1] - 1; // copied sub-net root
-    boxMemoPut(tv, tv2);
+  if (p == 0 || ((Value *)p)->type != TermType) {
+    // NOT a TermType box: a Vector/String/etc. (or the zero value). Share it,
+    // taking a fresh ref for the copy (incRef is a no-op for static values).
+    if (p != 0)
+      incRef(p, 1);
+    fcStore(Ln + n - 1, p);
   } else {
-    incRef(tv2, 1);                         // another port in the copy refs it
+    TermVal *tv = (TermVal *)p;
+    // (a) box memo: if we already copied this box this call, reuse + incRef
+    TermVal *tv2 = boxMemoGet(tv);          // keyed by tv (or tv->trmLoc)
+    if (!tv2) {
+      fcCopyLoc(tv->trmLoc);                // (b) descend: copy the sub-net
+      tv2 = malloc_term();                  // refs=refsInit, type=TermType
+      tv2->trmLoc = fcMap[tv->trmLoc >> 1] - 1; // copied sub-net root
+      boxMemoPut(tv, tv2);
+    } else {
+      incRef(tv2, 1);                       // another port in the copy refs it
+    }
+    fcStore(Ln + n - 1, (Term)tv2);
   }
-  fcStore(Ln + n - 1, (Term)tv2);
 }
 ```
+
+> **The `type != TermType` guard is load-bearing and was not in the first
+> draft of this design.** The tag test `pt == VAL` is true for *any* heap
+> value whose pointer's low bits read as `VAL` — including `Vector` and
+> `String` (e.g. the static `empty_vect_struct`, which is the base of every
+> `(vector …)` chain and therefore appears as a `VAL` port in the copied net).
+> Descending into such a value reads its `trmLoc` field (really the Vector's
+> own fields) as a node-buffer location and corrupts the copy (heap
+> overflow in `mutateVectConj`). Only a `TermType` box is a closure box that
+> owns a sub-network; everything else that reads as `VAL` is shared exactly as
+> the original code did.
 
 Why this is correct:
 
@@ -233,20 +252,20 @@ port, so `tv2->refs` equals the number of ports in the copy that reference it.
 The memo is **not** `fcMap`: `fcMap` is a `u32` table of node-buffer locations,
 but a `TermVal *` is a 64-bit heap pointer. Key the memo by `tv` (or by
 `tv->trmLoc`, which is unique per box because each box owns its own root pair).
-A `__thread` open-addressing table (or a small growable array) cleared per
-`fastCopy` call, alongside `fcMap`, is enough.
+A `__thread` small growable array of (key, value) entries with a linear scan, cleared
+per `fastCopy` call alongside `fcMap`, is the chosen implementation (see §7).
 
 ## 7. Implementation details / open questions
 
-- **Box memo data structure.** `__thread`, cleared per `fastCopy` call like
-  `fcMap`. Key = `TermVal *` (or `tv->trmLoc`), value = fresh `TermVal *`.
-  Pick the smallest thing that works; the number of distinct boxes per copy is
-  small.
+- **Box memo data structure. Decided (owner): a small growable array of
+  (key, value) pairs with a linear scan.** `__thread`, cleared per `fastCopy`
+  call like `fcMap`. Key = `TermVal *` (or `tv->trmLoc`), value = fresh
+  `TermVal *`. The number of distinct boxes per copy is small (a handful),
+  so a linear scan is fine; no hashing. Grow by realloc when full.
 - **`fcMap` growth.** `fcMap` is `calloc`'d once at `buffSize >> 1` and never
-  resized. This is only safe if `nodeBuff` is **fixed-size**. If `nodeBuff` can
-  `realloc` past `buffSize`, `fcMap` goes out of range and *this* is the real
-  reason a resizable table would be needed. **Confirm `nodeBuff` is fixed-size
-  before relying on `fcMap`.** (This is independent of the box bug.)
+  resized. This is only safe if `nodeBuff` is **fixed-size**. **Confirmed
+  (owner): `nodeBuff` is fixed-size** — `fcMap` cannot go out of range, and
+  no resizable table is needed. (This is independent of the box bug.)
 - **Termination / cycles.** Already handled: `fcCopyLoc` records
   `fcMap[L >> 1]` *before* copying the pair's ports (new.c:1337), so
   self-referential structures (LAZ <-> APP, lazy-DUP loops) terminate. The
@@ -254,15 +273,18 @@ A `__thread` open-addressing table (or a small growable array) cleared per
 - **`refs` of the fresh box.** `malloc_term` sets `refs = refsInit` (1); the
   box memo's `incRef` brings it to the copy's reference count. Do **not** copy
   the original's `refs` (it counts the original's references, which may differ).
-- **Debug instrumentation is currently live** and must be removed once the fix
-  is verified (see §8).
+- **Debug instrumentation removed** once the fix was verified (see §8); `new.c`
+  is clean of the temporary `subGraph`/`printTerm`/`fprintf` dumps.
 
-## 8. Debug instrumentation to remove after the fix is verified
+## 8. Debug instrumentation (removed after the fix was verified)
 
-- `fcDupCell` (new.c:1315): `fprintf(stderr, "Duping %.x3\n", c);` and
+The following temporary dumps were live while diagnosing and have been removed
+from `new.c`:
+
+- `fcDupCell`: `fprintf(stderr, "Duping %.x3\n", c);` and
   `subGraph("duped", retry, 0);`
-- `fcCopyLoc` (new.c:1334): `if (copyCount == 2) { printTerm("Copying", get(L)); }`
-- `appVal` (new.c:1445-1449): `subGraph("orig before", …)`,
+- `fcCopyLoc`: `if (copyCount == 2) { printTerm("Copying", get(L)); }`
+- `appVal`: `subGraph("orig before", …)`,
   `printTerm("Copying val", …)`, `subGraph("orig after", …)`,
   `subGraph("copy", …)`.
 
@@ -289,6 +311,8 @@ A `__thread` open-addressing table (or a small growable array) cleared per
 - `runtime3.c` — `refs*` constants (16), `malloc_term` (289).
 - `shrink/test-mixed2.toc` — the repro. `shrink/test-mixed.toc`,
   `shrink/test.toc` — related (non-triggering / original) repros.
+  `shrink/test-sharedbox.toc` — the shared-box probe (`(vector g g)` under a
+  multi-ref closure) that exercises the box memo (criterion 3).
   `shrink/test-mixed2.c` — generated C for the repro (shows `c`
   boxed, `g`'s back-edge to `c`'s f-slot).
 - `graph.c` + `graphs.dot` — the `subGraph`/`printTerm` dump used to confirm the

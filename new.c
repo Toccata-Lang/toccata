@@ -1282,6 +1282,40 @@ unsigned newDupLabel() {
 __thread u32 *fcMap = NULL;   // old pair base >> 1 -> new pair base + 1 (0 = unmapped)
 __thread u32 fcMapSize = 0;
 
+// box memo: boxes (TermVal *) already descended into this fastCopy call ->
+// the fresh TermVal * copy. A box referenced by more than one port in the
+// copied net is copied once; each extra port incRefs the fresh box so its
+// refs equals the number of copy-ports that reference it. Growable array of
+// (key, value) with a linear scan (few distinct boxes per copy); cleared per
+// fastCopy call alongside fcMap.
+__thread void **boxMemoKey = NULL;
+__thread void **boxMemoVal = NULL;
+__thread u32 boxMemoCount = 0;
+__thread u32  boxMemoCap = 0;
+
+static TermVal *boxMemoGet(TermVal *tv) {
+  for (u32 i = 0; i < boxMemoCount; i++)
+    if (boxMemoKey[i] == (void *)tv)
+      return (TermVal *)boxMemoVal[i];
+  return NULL;
+}
+
+static void boxMemoPut(TermVal *tv, TermVal *tv2) {
+  if (boxMemoCount == boxMemoCap) {
+    u32 ncap = boxMemoCap ? boxMemoCap * 2 : 8;
+    void **nk = realloc(boxMemoKey, ncap * sizeof(void *));
+    void **nv = realloc(boxMemoVal, ncap * sizeof(void *));
+    if (!nk || !nv)
+      BOOM("boxMemo: realloc");
+    boxMemoKey = nk;
+    boxMemoVal = nv;
+    boxMemoCap = ncap;
+  }
+  boxMemoKey[boxMemoCount] = (void *)tv;
+  boxMemoVal[boxMemoCount] = tv2;
+  boxMemoCount++;
+}
+
 static void fcStore(Location loc, Term term) {
 #ifdef NON_ATOMIC
   nodeBuff[loc] = term;
@@ -1388,11 +1422,36 @@ static void fcCopyLoc(Location L) {
       Location t = termLoc(p);
       fcCopyLoc(t);
       fcStore(Ln + n - 1, newTerm(pt, termLab(p), fcMap[t >> 1] - 1));
+    } else if (pt == VAL) {
+      if (p == 0 || ((Value *)p)->type != TermType) {
+        // not a TermType box (a Vector/String/etc., or the zero value):
+        // share it (a live heap value needs a fresh ref for the copy)
+        if (p != 0)
+          incRef(p, 1);
+        fcStore(Ln + n - 1, p);
+      } else {
+        // a boxed term: descend into the box's sub-network and re-base its
+        // back-edges onto the copy (fcMap remaps any VAR that targets a
+        // location also in the copy set). Sharing the box would leave its
+        // back-edges pointing at the ORIGINAL network. tv->trmLoc is the
+        // wrapper pair holding the sub-net root handle; copying it re-bases
+        // that handle onto the copy of its pair. The box memo copies each
+        // distinct box once and incRefs the fresh box for each extra port.
+        TermVal *tv = (TermVal *)p;
+        TermVal *tv2 = boxMemoGet(tv);
+        if (!tv2) {
+          fcCopyLoc(tv->trmLoc);
+          tv2 = malloc_term();
+          tv2->trmLoc = fcMap[tv->trmLoc >> 1] - 1;
+          boxMemoPut(tv, tv2);
+        } else {
+          incRef((Term)tv2, 1);
+        }
+        fcStore(Ln + n - 1, (Term)tv2);
+      }
     } else {
-      // a leaf: share it (a VAL needs a fresh ref for the copy)
-      if (pt == VAL)
-        incRef(p, 1);
-      fcStore(Ln + n - 1, p);
+      // a plain leaf: share it
+      fcStore(Ln +n-1, p);
     }
   }
 }
@@ -1421,6 +1480,7 @@ Term fastCopy(Term root) {
       BOOM("fastCopy: calloc");
   }
   memset(fcMap, 0, fcMapSize * sizeof(u32));
+  boxMemoCount = 0;
 
   Location rootLoc = termLoc(root);
   fcCopyLoc(rootLoc);
@@ -1442,12 +1502,8 @@ void appVal(Term app, Term val) {
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
-    subGraph("orig before", get(tv->trmLoc), 0);
-    printTerm("Copying val", get(tv->trmLoc));
-    Term newTrm = fastCopy(get(tv->trmLoc));
-    subGraph("orig after", get(tv->trmLoc), 0);
-    subGraph("copy", newTrm, 0);
-    interact(app, newTrm);
+    Term newT = fastCopy(get(tv->trmLoc));
+    interact(app, newT);
   }
   dec_and_free(val, 1);
   return;
