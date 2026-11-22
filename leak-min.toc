@@ -1,0 +1,229 @@
+;; minimal repro: 4 leaked node pairs from one full-symbol parse of a
+;; namespaced symbol, collapsed. (shrunk from rdr.toc)
+;;
+;; without collapse: no leak.  with rdr/symbol: no leak.
+;; input "a" (no namespace): no leak.
+
+
+(deftype ParserState [input values]
+  (str-vect [v]
+    (flat-map ["(ParserState " input " " values ")"]
+              str-vect)))
+
+(defn make-state [input file line]
+  (ParserState input {'file file, 'line line}))
+
+(defn state-line [state]
+  (either (get (.values state) 'line)
+          0))
+
+(defp next-step [r f])
+(defp parser-fn [p])
+(defp pick-result [r acc])
+(deftype ParserResults
+  (ParserMatch [value state]
+    (str-vect [_]
+              (flat-map ["(ParserMatch " value " " state ")"]
+                        str-vect))
+
+    (map [v f]
+         (ParserMatch (f value) state))
+
+    (next-step [m next]
+               ((parser-fn (next value)) state))
+
+    (pick-result [m acc]
+                 m))
+
+  (ParserError [msg state]
+    (str-vect [_]
+              (flat-map ["(ParserError " msg " " state ")"]
+                        str-vect))
+    (map [e f]
+         e)
+
+    (next-step [e _]
+               e)
+
+    (pick-result [err1 err2]
+                 (let [l1 (state-line (.state err1))
+                       l2 (state-line (.state err2))]
+                   (cond (<= l2 l1)
+                         err1
+
+                         err2)))))
+
+(deftype Parser [f]
+  (str-vect [_]
+    ["(Parser ...)"])
+  ;; 'f' is a function that takes a state value and returns a ParserMatch value
+
+  (parser-fn [_]
+    f)
+
+  (map [p m-f]
+    (Parser (fn [s]
+              (map (f s) m-f))))
+  (flat-map [p m-f]
+    (Parser (fn [s]
+              (next-step (f s) m-f)))))
+
+(defn drop-char [state]
+  (let [input (.input state)]
+    (ParserState (rest input)
+                 (.values state))))
+
+(defn skip-comment [state]
+  (let [input (.input state)]
+    (cond (or (str= input "")
+              (str-prefix? "\n" input))
+          state
+
+          (skip-comment (drop-char state)))))
+
+(defn skip-whitespace [state]
+  (let [input (.input state)]
+    (cond (str= input "")
+          state
+
+          (str-prefix? ";" input)
+          (skip-whitespace (skip-comment (drop-char state)))
+
+          (or (str-prefix? " " input)
+              (str-prefix? "\t" input)
+              (str-prefix? "\r" input))
+          (skip-whitespace (drop-char state))
+
+          (str-prefix? "\n" input)
+          (let [line (state-line state)
+                new-state (ParserState (rest input)
+                                       (assoc (.values state) 'line (+ line 1)))]
+            (skip-whitespace new-state))
+
+          state)))
+
+(def whitespace
+  (Parser (fn [state]
+            (ParserMatch "" (skip-whitespace state)))))
+
+(deftype Location [file line]
+  (str-vect [l]
+    [file ": " (str line)]))
+
+(def location
+  (Parser (fn [state]
+            (either (map (get (.values state) 'file)
+                         (fn [f]
+                           (ParserMatch (Location f (state-line state))
+                                        state)))
+                    (abort "location: state has no file")))))
+
+(defn is-alpha [c]
+  (let [n (char-code c)]
+    (or (and (<= 65 n)
+             (<= n 90))
+        (and (<= 97 n)
+             (<= n 122)))))
+
+(defn is-digit [c]
+  (let [n (char-code c)]
+    (and (<= 48 n)
+         (<= n 57))))
+
+(defn symbol-start? [s]
+  (or (is-alpha s)
+      (str-prefix? "." s)
+      (str-prefix? "_" s)
+      (str-prefix? "<" s)
+      (str-prefix? ">" s)
+      (str-prefix? "=" s)
+      (str-prefix? "+" s)
+      (str-prefix? "-" s)
+      (str-prefix? "*" s)
+      (str-prefix? "/" s)))
+
+(defn symbol-continue? [c]
+  (or (is-alpha c)
+      (is-digit c)
+      (str= c ".")
+      (str= c "_")
+      (str= c "<")
+      (str= c ">")
+      (str= c "=")
+      (str= c "+")
+      (str= c "-")
+      (str= c "*")
+      (str= c "?")
+      (str= c "!")))
+
+(defn run-length [s pred]
+  (cond (flat-map (first s) pred)
+        (+ 1 (run-length (rest s) pred))
+
+        0))
+
+(def symbol
+  (Parser (fn [state]
+            (let [input (.input state)]
+              (cond (and (first input)
+                         (symbol-start? input))
+                    (let [len (run-length input symbol-continue?)]
+                      (cond (< 0 len)
+                            (ParserMatch (subs input 0 len)
+                                         (ParserState (subs input len (count input))
+                                                      (.values state)))
+                            (|)))
+
+                    (|))))))
+
+(defn literal [text]
+  (Parser (fn [state]
+            (let [input (.input state)]
+              (cond (str-prefix? text input)
+                    (ParserMatch text
+                                 (ParserState (subs input (count text) (count input))
+                                              (.values state)))
+
+                    (|))))))
+
+(defn error [msg]
+  (Parser (fn [state]
+            (ParserError msg state))))
+
+(defn always [v]
+  (Parser (fn [state]
+            (ParserMatch v state))))
+
+(deftype Expression
+    (no-symbol []
+      (str-vect [_]
+                ["ast/no-symbol"])
+      (= [x y]
+         (= (type-num x) (type-num y))))
+
+    (Symbol [ns sym-name loc]
+      (str-vect [v]
+                (flat-map ["(Symbol " ns "/" sym-name " " loc ")"]
+                          str-vect))
+      (recurse [v g]
+        v)))
+
+(def full-symbol
+  (for [_ whitespace
+        loc location
+        fst symbol
+        sym (| (for [_ (literal "/")
+                     name (| symbol
+                             (error (str "Invalid symbol: '" fst "/' at " loc)))]
+                 (Symbol fst name loc))
+               (always (Symbol no-symbol fst loc)))]
+    sym))
+
+(defn ident [x acc]
+  x)
+
+(defn main [argv]
+  (collapse ident
+            ((.f full-symbol) (make-state "a/b" "leak-min.toc" 1))
+            0)
+  0)
