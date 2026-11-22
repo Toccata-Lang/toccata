@@ -1130,6 +1130,7 @@ void negSup(Term neg, Term sup) {
 }
 
 void dupLam(Term dup, Term lam) {
+  // TODO: Can I use fastCopy to do this?
   if (termLab(dup) == 1)
     BOOM("dupLam");
 
@@ -1277,6 +1278,7 @@ unsigned newDupLabel() {
 // The mapping table is per-thread scratch space, so fastCopy is safe to
 // call from different threads but is not re-entrant within one thread.
 
+// TODO: replace this big ass array with a hash-map
 __thread u32 *fcMap = NULL;   // old pair base >> 1 -> new pair base + 1 (0 = unmapped)
 __thread u32 fcMapSize = 0;
 
@@ -1311,23 +1313,19 @@ static void fcStore(Location loc, Term term) {
 // Returns the term to write into the copy's port: always a VAR to port 2
 // of 'd'.
 static Term fcDupCell(Location c) {
+  // TODO: make this a lazy DUP
   Term d = makePair(DUP, newDupLabel(), SUB, SUB);
   Term cur = swap(c, newTerm(VAR, 0, portLoc(1, d)));
-  if (cur == SUB) {
-    // the cell was a hole: plant a deferred redex so the value that
-    // fills it interacts with 'd'
-    Term retry = makePair(SUB, 5, d, SUB);
-    cur = swap(c, retry);
-    if (cur != SUB) {
-      // the hole was filled between the two swaps
-      freePair(termLoc(retry));
-      interact(d, cur);
-    }
-    return newTerm(VAR, 0, portLoc(2, d));
-  } else {
+  // the cell was a hole: plant a deferred redex so the value that
+  // fills it interacts with 'd'
+  Term retry = makePair(SUB, 5, d, newTerm(VAR, 0, termLoc(cur)));
+  cur = swap(termLoc(cur), retry);
+  if (cur != SUB) {
+    // the hole was filled between the two swaps
+    freePair(termLoc(retry));
     interact(d, cur);
-    return newTerm(VAR, 0, portLoc(2, d));
   }
+  return newTerm(VAR, 0, portLoc(2, d));
 }
 
 // copy the pair at 'L'
@@ -1340,12 +1338,15 @@ static void fcCopyLoc(Location L) {
 
   for (u32 n = 1; n <= 2; n++) {
     Term p = get(L + n - 1);
+    Location pLoc = L + n -1;   // where the VAR term 'p' is stored
 
     while(termTag(p) == VAR) {
-      Term val = get(termLoc(p));
-      if (termTag(val) == VAR)
+      Location next = termLoc(p);
+      Term val = get(next);
+      if (termTag(val) == VAR) {
 	p = val;
-      else
+	pLoc = next;
+      } else
 	break;
     }
     Tag pt = termTag(p);
@@ -1359,8 +1360,12 @@ static void fcCopyLoc(Location L) {
       } else {
 	Term val = get(termLoc(p));
 	if (termTag(val) == SUB) {
-	  // outside: DUP the closed-over value (claim at the port cell)
-	  fcStore(Ln+n-1, fcDupCell(L+n-1));
+	  // outside: DUP the closed-over value.  fcDupCell(pLoc) plants the
+	  // fresh DUP in the hole 'p' points at (t) and, in the same claim,
+	  // replaces the VAR term 'p' (stored at pLoc) with a VAR to one of
+	  // the DUP's ports, so the original's reference is re-routed through
+	  // the DUP and the copy's port gets the other side.
+	  fcStore(Ln + n-1, fcDupCell(pLoc));
 	} else if (hasLocation(val)) {
 	  Location tp = termLoc(val);
 	  fcCopyLoc(tp);
@@ -1437,9 +1442,11 @@ void appVal(Term app, Term val) {
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
+    subGraph("orig before", get(tv->trmLoc), 0);
+    printTerm("Copying val", get(tv->trmLoc));
     Term newTrm = fastCopy(get(tv->trmLoc));
-    graph("orig", get(tv->trmLoc), 0);
-    graph("copy", newTrm, nodeCount);
+    subGraph("orig after", get(tv->trmLoc), 0);
+    subGraph("copy", newTrm, 0);
     interact(app, newTrm);
   }
   dec_and_free(val, 1);

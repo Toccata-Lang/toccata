@@ -458,3 +458,67 @@ construction (the Y-combinator has the outer `(a a)` and the inner
 it is the point of the inline-C `fix` (self-referential LAZ built
 directly in C, never through codegen) — see
 docs/superposition-reader.md.
+
+## 17. OPX/OPY (`+` node) × LAZ interaction bugs (new.c) [read]
+
+2026-11-15, while chasing the `Incomplete result` abort (runtime3.c:3495,
+result cell left as bare `SUB`) on `shrink/test.toc` (nested `flat-map`
+with `(r (fn [f] (= f ...)))`, `r = (fn [f] (f (f [1])))`). Traced the
+whole `+`-node / LAZ machinery in new.c. The happy path reduces
+correctly; the defects are in the edge cases.
+
+**How it is wired.** `makeOp` (new.c:1588) builds the `+` node as an OPX
+at `T`: cell `T` (port 1) = `y` (first operand), cell `T+1` (port 2, the
+result port) = a LAZ thunk `(LAZ, t, x)` sitting inside the OPX's own
+port 2. The returned VAR is stale — its own cell (`T+1`) was just
+overwritten by the LAZ, so following it lands directly on the LAZ.
+Consumers reach the LAZ only through a VAR; all three forcing sites
+clear the sitting cell first (`negVar` new.c:1465 plants the waiting
+negative; `varArg` new.c:664 plants `SUB` then the retry `SUB(5,
+newArgs, ref)`; the runtime3.c result loop ~:3499 plants `SUB`).
+`forceLazy` (new.c:369) then pushes `(OPX, x)` → `opxNum` (new.c:923)
+swaps `x` into cell `T`, takes out `y`; `y` I60 → `opyNum` computes and
+`move(T+1, result)`; `y` VAR → `interact(OPY, VAR)` → `negVar` plants
+the fresh OPY. The planted waiter is swapped out by that final `move`
+and woken. Correct.
+
+**Bugs found:**
+
+1. **No `[OPX][LAZ]` / `[OPY][LAZ]` jump-table entries** (table at
+   new.c:1773–1806) — both default to `badrdx`. `opxNum`'s default
+   branch (new.c:936) does `pushRedex(newTerm(OPY, op, ...), arg)` with
+   no LAZ check: if the first operand `y` (cell `T`) is itself a LAZ
+   thunk, aborts `Bad interaction: OPY LAZ`. Likewise a bare
+   (non-VAR-hidden) LAZ arriving as `x` hits `interact(OPX, LAZ)` →
+   `badrdx`. The design assumes LAZes are always behind a VAR (see the
+   TODO at new.c:1123) but nothing enforces that for OP ports.
+2. **`forceLazy` never clears the cell the LAZ sat in, and never frees
+   the LAZ pair** (the comment at new.c:370–375 admits the pair leak;
+   the sharper hazard is the stale LAZ term left in the cell). Safety
+   depends on every caller clearing the sitting cell first. If any path
+   forces without clearing, a later `move()`/`swap()` on that cell
+   returns the stale LAZ → `pushRedex(LAZ, value)` → the SAFETY check
+   in `pushRedex` (new.c:182, `isPositive(neg)`) BOOMs "bad redex" (or
+   `badrdx` without SAFETY). The stale LAZ's ports are already freed, so
+   a double force (two consumers racing on the stale VAR `makeOp`
+   returns) takes freed cells and pushes a garbage/lost redex — the
+   value that was supposed to fill the cell never does.
+3. **`strictArgs` (new.c:815): `case LAZ:` falls into `default:` →
+   `BOOM("unhandled tag")`** — a bare LAZ as a strict argument aborts;
+   only VAR-hidden LAZes (routed to `varArg`) are handled.
+4. **`varArg` (new.c:691): `default: BOOM("nativeArgs")`** — if the cell
+   holds an already-arrived value (race between `strictArgs`' `take()`
+   and `varArg`'s `get()`), it aborts instead of using the value.
+
+**Connection to the observed abort.** `Incomplete result` (result cell =
+bare `SUB`) is the result loop's LAZ case (swap `SUB` in, `forceLazy`)
+followed by the OP never completing: the wakeup that was supposed to
+fill the cell was lost. Matches bug 2's double-force / stale-LAZ hazard
+(or a lost retry in the `varArg`/`negVar` planting), not a
+mis-computation — the `+` arithmetic path itself is sound. Graph dump
+`graphs/0079-11-622770257921.dot` supports it: at abort time the `+`
+node still shows `42` in port 1 and an empty (SUB/VAR) circle in port
+2, i.e. the op was mid-flight when the result was read. Next step to pin
+the exact lost wakeup: the per-interaction trace (commented-out dump in
+`interact()`, new.c:1509) run until the last `(OPX, x)` redex, or the
+`flat-map`/DUP side that feeds `k` into the `+`.
