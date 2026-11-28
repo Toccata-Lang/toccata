@@ -320,3 +320,187 @@ from `new.c`:
 - `docs/toccata-style.md` — Core API gotchas (`get` on a Vector returns a Maybe;
   `+` takes exactly 2 args) — read before writing any probe.
 - `docs/closure-capture-sup-leak.md` — related closure-capture/SUP leak notes.
+
+---
+
+## Addendum (2026-11-22): a separate one-node leak found in `leak-min.toc`
+
+**The problem described in this document is solved** — the shared-box
+back-edge bug is fixed and verified (§9). What follows is an *additional*,
+distinct failure mode discovered 2026-11-22 while chasing a one-node leak in
+`leak-min.toc`. It is not the bug above: the box sub-network is copied
+correctly (no dangling back-edge); the leak is a single orphaned pair left
+behind when a copied closure is applied.
+
+### Repro
+
+`leak-min.toc` (repo root):
+
+```
+(defn main [argv]
+  (collapse (fn [x y] x)
+            (((fn [fst]
+                (let [fx (fn [] fst)]
+                  (| (fn [] (fx))
+                     (fn [] (fx))
+                     (fun [] fst))))
+              "a"))
+            99))
+```
+
+Run with `./run3 leak-min.toc` (needs `CC` set in the environment).
+Deterministic: exit 1, `remaining nodes: 1 (76)`, `Leaked pairs!! 1` —
+one leaked node out of 76 allocated.
+
+### What the leaked node is
+
+Found by instrumenting throwaway copies of the runtime (`/tmp/new-dbg.c`,
+`/tmp/runtime3-dbg.c`; repo files untouched) with per-location allocation
+backtraces and an alloc/free event history:
+
+- **Contents:** a half-dead pair `(VAL, VOID)` — the even cell holds a `VAL`
+  term wrapping the static string `"a"` (`str18` in the generated C), the
+  odd cell has been cleared.
+- **Origin:** allocated in `fcCopyLoc` (new.c:1370, the `Ln` copy-pair
+  alloc), called from `fastCopy` (new.c:1459) in `appVal`'s multi-ref path
+  (new.c:1490) — i.e. it is a **copy** of a closure-network pair, not a
+  compiler-emitted port.
+- **Event history of that pair:** `ALLOC → FREECELL(odd) → FREECELL →
+  FREEPAIR → ALLOC → FREECELL(odd)` and then nothing. In its second (leaking)
+  lifetime only the odd cell is ever freed; the even cell is never freed.
+
+### Mechanism (working hypothesis — not yet fully confirmed)
+
+The closure being copied is `fx = (fn [] fst)`: a LAM pair whose body is the
+captured `fst` (the `"a"` `VAL`) and — crucially — whose body contains **no
+`VAR` back-edge to the var-slot** (empty param list).
+
+1. `appVal` (multi-ref) copies the LAM pair via `fastCopy`: even cell =
+   copied LAM header, odd cell = the shared `"a"` `VAL`.
+2. `interact(app, copy)` → `appLam` (new.c:852) consumes the copy: the body
+   `take` frees the odd cell (the `FREECELL` in the history), and
+   `move(portLoc(1, pos), arg)` overwrites the even cell (the var-slot) with
+   the argument term.
+3. After that, the only thing that could ever erase the even cell is a `VAR`
+   from the body pointing at the var-slot — but `(fn [] fst)`'s body has no
+   such back-edge. The var-slot (now holding the argument) is orphaned: no
+   redex ever reaches it, so `freeLoc`/`freePair` is never called on it. The
+   pair leaks.
+
+In short: `appLam` leaves the consumed LAM's var-slot live, and it is only
+reclaimed if the body (or something reachable from it) still references it.
+For a closure whose body never references its own var-slot, the slot — plus
+whatever `appLam` moved into it — leaks.
+
+### Open questions (before any fix)
+
+- Confirm which `appVal` call takes the copy path and what the argument is at
+  consumption time (a one-line `fprintf` of `tv->refs` in `appVal`; the
+  instrumentation was in flight when this note was written — the `if` line in
+  `/tmp/new-dbg.c`'s `appVal` was left mid-edit and the copy does not compile
+  as-is).
+- Decide the intended ownership of a consumed LAM's var-slot: should it be
+  erased when the body stops referencing it (an era rule), or should `appLam`
+  handle it some other way? (Design call for the owner.)
+- Check whether the same shape leaks on `appVal`'s `refs == 1` (no-copy)
+  path — the orphaning happens in `appLam`, shared by both paths, so
+  presumably yes.
+
+### Files
+
+- `leak-min.toc` — the repro (repo root).
+- Instrumentation (throwaway, `/tmp`): `new-dbg.c` (allocation backtraces +
+  per-location event history in `allocPair`/`freePair`/`freeLoc`, dumped at
+  exit via `dumpAllocTraces`/`dumpHist`), `runtime3-dbg.c` (calls the dumps
+  from the leak branch of `main`). Repo `new.c`/`runtime3.c` are untouched.
+
+---
+
+## Addendum (2026-11-23): fastCopy investigation of the leak-min lazy-DUP leak
+
+Status: investigation only — **no change to `new.c`**. The leak is confirmed
+and the mechanism is understood, but the fix is not yet decided. The owner's
+ERA-based idea (fix 1 below) is still considered to have merit and is deferred
+for later investigation.
+
+This addendum **retracts the 2026-11-22 working hypothesis** that the leaked
+node was a consumed LAM's orphaned var-slot. Tracing with per-location
+alloc/free plus `forceLazy`/`eraseLazy`/`dupLeaf` logging (throwaway
+`/tmp/new-dbg.c` build; repo `new.c` untouched) shows the leaked node is the
+**copy's lazy-DUP pair**.
+
+### What was confirmed
+
+The copied closure contains a **lazy DUP** duplicating the static string `"a"`
+(`StringBufferType`, refs −2):
+
+```
+DUP { p1: LAZ, p2: LAZ }      LAZ = (DUP, <arg>)
+```
+
+- `fastCopy` copies it **faithfully**: the copy has the identical shape
+  (`DUP` → copied `LAZ`, `LAZ` → copied `DUP`, `LAZ` arg). The copy's *shape*
+  is not the bug.
+- The leak is in the **reduction of the copy** (one traced run; locations are
+  run-specific):
+  - the copy's lazy `DUP` (pair `016`) is **FORCED**: `FORCELAZ z=02c` →
+    `DUPLEAF dup=016 pos=VAL` (both ports filled with the `VAL`), then only the
+    odd cell `017` is freed; the even cell `016` (the unused `VAL` copy) is
+    **never freed** → the leaked `(VAL, VOID)` pair.
+  - the orig's lazy `DUP` (pair `006`) is **ERASED**: `ERASELAZ laz=008
+    neg=DUP` (the `eraVar` path) frees the `LAZ` pair and the `DUP` pair
+    entirely.
+
+Same structure, different fate: **copy forced, orig erased.**
+
+### Why the copy is forced and the orig erased (working conclusion)
+
+A **reduction-context** effect, not a structural one:
+
+- the **copy** is reduced first (immediately, via `interact(app, newT)` in
+  `appVal`), in a context where the duped value is **demanded** →
+  `varArg` → `forceLazy`.
+- the **orig** is reduced later (when the 2nd ref is consumed), in a context
+  where that value is **discarded** → `eraVar` → `eraseLazy`.
+
+The force path (`forceLazy` → `dupLeaf`) fills both `DUP` ports with the value
+but has **no cleanup** for the case where one copy is never consumed; the `DUP`
+pair and the orphaned copy leak. `eraseLazy` handles exactly that case (frees
+the `LAZ` pair and reclaims the other port).
+
+### Fixes tried (both no-ops for the leak)
+
+1. **Owner's ERA idea (literal).** In `fcCopyLoc`, when copying a lazy-DUP
+   `DUP` pair, store `ERA` in both copy ports first, then let the port loop
+   overwrite each with a `LAZ` term to the copied `LAZ`. Result: identical
+   leak. The `ERA` is written and overwritten **within the same `fastCopy`
+   call, before any reduction**; no redex ever observes it. And the current
+   code already produces `DUP` → copied `LAZ`, so the final copy structure is
+   byte-for-byte the same. *(Owner still believes the ERA idea has merit in some
+   form; deferred for later.)*
+2. **Preserve the `VAR` indirection.** In `fcCopyLoc`'s "VAR → out-of-net
+   leaf" case, allocate a fresh cell holding the leaf and point the port at it
+   via a `VAR` (instead of storing the leaf directly). This matches the orig's
+   shape: the orig's `LAZ` arg is `VAR` → (a cell holding the `"a"` `VAL`),
+   whereas `fastCopy` had collapsed it to a bare `VAL`. Result: the
+   indirection **is** preserved (dump shows the `LAZ` arg as `VAR` → fresh
+   cell) and the fresh cell is cleaned up, but the copy's lazy `DUP` is **still
+   forced** and the leak persists. So the `VAR`-vs-`VAL` difference is **not**
+   what drives force-vs-erase.
+
+### Where the real fix likely is
+
+The **force path**: when a forced lazy `DUP`'s one copy is never consumed,
+reclaim the unused copy + the `DUP` pair (mirror `eraseLazy`). This is a
+general runtime change in `forceLazy` / `dupLeaf` / the `ERA`-into-`DUP`-port
+path, **not** a `fastCopy` change. Not yet attempted.
+
+### Files / notes
+
+- All experiments were in a throwaway `/tmp/new-dbg.c` build: `dbgDump`
+  (reachable-structure dump) + `dbgRaw` (raw node-buffer cell dump) called from
+  `appVal`, plus `ALLOC`/`FREECELL`/`FREEPAIR`/`FORCELAZ`/`ERASELAZ`/`DUPLEAF`
+  logging. Repo `new.c` is untouched (its only git change is a pre-existing
+  staged `subGraph` dump in `appVal`).
+- Repro: `CC=clang ./run3 leak-min.toc` → `remaining nodes: 1 (76)`,
+  `Leaked pairs!! 1`.

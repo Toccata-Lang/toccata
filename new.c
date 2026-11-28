@@ -1383,19 +1383,19 @@ static void fcCopyLoc(Location L) {
       } else
 	break;
     }
-    Tag pt = termTag(p);
+    Tag pTag = termTag(p);
 
-    if (pt == VAR) {
-      Location t = termLoc(p);
-      u32 m = fcMap[t >> 1];
+    if (pTag == VAR) {
+      Location pLoc = termLoc(p);
+      u32 m = fcMap[pLoc >> 1];
       if (m) {
         // inside the copied network: remap to the copy's cell
-        fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (t & 1)));
+        fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (pLoc & 1)));
       } else {
-	Term val = get(termLoc(p));
+	Term val = get(pLoc);
 	if (termTag(val) == SUB) {
 	  // outside: DUP the closed-over value.  fcDupCell(pLoc) plants the
-	  // fresh DUP in the hole 'p' points at (t) and, in the same claim,
+	  // fresh DUP in the hole 'p' points at (pLoc) and, in the same claim,
 	  // replaces the VAR term 'p' (stored at pLoc) with a VAR to one of
 	  // the DUP's ports, so the original's reference is re-routed through
 	  // the DUP and the copy's port gets the other side.
@@ -1403,8 +1403,8 @@ static void fcCopyLoc(Location L) {
 	} else if (hasLocation(val)) {
 	  Location tp = termLoc(val);
 	  fcCopyLoc(tp);
-	  if (fcMap[t >> 1]) {
-	    fcStore(Ln + n - 1, newTerm(VAR, 0, (fcMap[t >> 1] - 1) + (t & 1)));
+	  if (fcMap[pLoc >> 1]) {
+	    fcStore(Ln + n - 1, newTerm(VAR, 0, (fcMap[pLoc >> 1] - 1) + (pLoc & 1)));
 	  } else {
 	    Location v = allocPair();
 	    fcStore(v, newTerm(termTag(val), termLab(val), fcMap[tp >> 1] - 1));
@@ -1419,10 +1419,10 @@ static void fcCopyLoc(Location L) {
     } else if (hasLocation(p)) {
       // a pair: copy it (the mapping guards against cycles and
       // double-copying), then point at the copy
-      Location t = termLoc(p);
-      fcCopyLoc(t);
-      fcStore(Ln + n - 1, newTerm(pt, termLab(p), fcMap[t >> 1] - 1));
-    } else if (pt == VAL) {
+      Location pLoc = termLoc(p);
+      fcCopyLoc(pLoc);
+      fcStore(Ln + n - 1, newTerm(pTag, termLab(p), fcMap[pLoc >> 1] - 1));
+    } else if (pTag == VAL) {
       if (p == 0 || ((Value *)p)->type != TermType) {
         // not a TermType box (a Vector/String/etc., or the zero value):
         // share it (a live heap value needs a fresh ref for the copy)
