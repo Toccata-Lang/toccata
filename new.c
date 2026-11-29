@@ -1389,8 +1389,14 @@ static void fcCopyLoc(Location L) {
       Location pLoc = termLoc(p);
       u32 m = fcMap[pLoc >> 1];
       if (m) {
-        // inside the copied network: remap to the copy's cell
+	Term val = get(pLoc);
+	// inside the copied network: remap to the copy's cell
         fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (pLoc & 1)));
+	if (termTag(val) == LAZ &&
+	    termTag(get(portLoc(1, val))) == DUP) {
+	  Term newLaz = get((m - 1) + ((pLoc & 1) ? 0 : 1));
+	  fcStore((m - 1) + (pLoc & 1), newLaz);
+	}
       } else {
 	Term val = get(pLoc);
 	if (termTag(val) == SUB) {
@@ -1404,6 +1410,10 @@ static void fcCopyLoc(Location L) {
 	  Location tp = termLoc(val);
 	  fcCopyLoc(tp);
 	  if (fcMap[pLoc >> 1]) {
+	    if (termTag(val) == LAZ &&
+		termTag(get(portLoc(1, val))) == DUP) {
+	      fcStore(fcMap[pLoc >> 1] - 1 + ((pLoc & 1)^1), ERA);
+	    }
 	    fcStore(Ln + n - 1, newTerm(VAR, 0, (fcMap[pLoc >> 1] - 1) + (pLoc & 1)));
 	  } else {
 	    Location v = allocPair();
