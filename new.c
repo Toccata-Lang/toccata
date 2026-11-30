@@ -1129,11 +1129,9 @@ void negSup(Term neg, Term sup) {
   }
 }
 
+Term fastCopy(Term root);
 void dupLam(Term dup, Term lam) {
   // TODO: Can I use fastCopy to do this?
-  if (termLab(dup) == 1)
-    BOOM("dupLam");
-
   if (get(portLoc(1, dup)) == ERA) {
     take(portLoc(1, dup));
     move(portLoc(2, dup), lam);
@@ -1141,6 +1139,10 @@ void dupLam(Term dup, Term lam) {
     take(portLoc(2, dup));
     move(portLoc(1, dup), lam);
   } else {
+    Term duped = fastCopy(lam);
+    move(portLoc(1, dup), lam);
+    move(portLoc(2, dup), duped);
+    /*
     Lab lamLab = termLab(lam);
     Lab dupLab = termLab(dup);
     Location var = portLoc(1, lam);
@@ -1156,6 +1158,7 @@ void dupLam(Term dup, Term lam) {
     move(var, sup);
     move(portLoc(1, dup), l1);
     move(portLoc(2, dup), l2);
+    // */
   }
   return;
 }
