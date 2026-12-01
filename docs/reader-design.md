@@ -255,13 +255,16 @@ Self-contained library (no `main`). Its only import is
   = `ast/StringLit [text loc]`. Built with a **`for`** comprehension.
 
 ### 4.6 Not built yet (the remaining pieces)
-(`alt` and the string/integer/symbol/full-symbol/`many` leaf parsers
-already exist and are verified by the driver — see §4.5.)
+(`alt` and the string/integer/symbol/full-symbol/`many` leaf parsers —
+and the expression dispatcher and its `vec-literal`/`call-expr` siblings
+— already exist and are verified by the driver: see §4.5 and the §10
+running log.)
 
-For a complete reader, still to add (the expression parsers are next):
-- expression parser: calls, `let`, `cond`, `fn`, `->` threading (the
-  recursive core — everything else composes through it), `.field`
-  getters, vectors, hash maps
+For a complete reader, still to add:
+- the expression parser's remaining forms — `let`, `cond`, `fn`, `->`
+  threading (the recursive core — everything else composes through it),
+  `.field` getters, hash maps (atoms, vector literals and calls are
+  already built and verified)
 - top-level form parsers: `def` / `defn` / `defp` / `deftype` /
   `extend-type` / `inline` / `main`
 - the `parse-program` entry point (file → `[TopLevel]` vector) + a thin
@@ -426,3 +429,31 @@ broader than scope (a). Confirm before assuming.
   are not in the body (see §5). Next: the expression parsers (the
   recursive core — calls first), reusing `alt`/`many` and the new leaf
   parsers.
+- (2026-12-01, steps 1-2) The **expression dispatcher** is in the tree
+  (`interpreter/intrp-rdr.toc`; commits `104d7cf` + `2da61da` — steps 1
+  and 2, no separate step-1 entry, recorded here) — atoms (int, symbol,
+  string), vector literals, and the call form. `expr` is a single
+  `Parser` whose `f` dispatches once per application on the first
+  non-whitespace char: `"` -> string-lit; digit -> int-lit; `-` ->
+  `alt(int-lit, full-symbol)` (a lone `-` NULs in int-lit so it falls
+  through to the symbol parser — `"-42"` is an int, `"-foo"`/`"-"` are
+  symbols); symbol-start -> full-symbol; `[` -> vec-literal; `(` ->
+  call-expr; everything else NULs (the collapse's line-0 seed turns it
+  into the "no parse" error). `vec-literal` returns a bare `Vector` of
+  elements (there is no vector `Expression` ctor yet — the atoms are
+  the elements). `call-expr` returns `ast/Call` with the operator and
+  every operand a full expression — so calls nest through `expr`
+  (`(a (b (c 1)))` -> `call:sym:a(call:sym:b(call:sym:c(int:1)))`).
+  `expr`, `vec-literal` and `call-expr` are mutually recursive named
+  defns; the `(def vec-literal)` / `(def call-expr)` placeholder
+  crutches make the forward references visible. `->` threading is NOT
+  desugared in the reader — it remains a reader-level construct for a
+  later step. Verified with `make rdr-atoms`: 28/28 OK, 0 FAIL (t1-t18
+  atoms/vectors; t19-t28 call form: basic, mixed operands, whitespace,
+  nested operator, nested operand, deep nesting, string operand,
+  negative int operand, input stop, unterminated);
+  `remaining nodes: 0`, `malloc diff: 0`, exit 0. Baseline `make
+  rdr-sup` re-verified: 49 OK, 0 FAIL, `remaining nodes: 0`. One
+  transient new-toc segfault (exit 139) on the first build attempt,
+  resolved on retry. Open: `let`/`cond`/`fn`/`->` threading, `.field`
+  getters, hash maps, top-level form parsers, `parse-program`.
