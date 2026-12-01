@@ -1,9 +1,10 @@
 ;;; interpreter/rdr-atoms.toc - expression dispatcher verification driver.
 ;;;
-;;; Exercises the expr dispatcher added to intrp-rdr.toc (step 1 of the
-;;; recursive expression parser): atoms (int, symbol, string) and vector
-;;; literals of atoms. The call form and everything else a full tree
-;;; needs is the next step; a "(" in the input is a NUL here.
+;;; Exercises the expr dispatcher added to intrp-rdr.toc (steps 1-2 of the
+;;; recursive expression parser): atoms (int, symbol, string), vector
+;;; literals of atoms, and the call form (operator and every operand are
+;;; full expressions, so calls nest). Everything else a full tree needs
+;;; (let, cond, fn, -> threading, .field getters) is the next step.
 ;;;
 ;;; Every test case runs through ONE collapse over the dispatched parser
 ;;; (the shared top-level pick-result fold, see interpreter/rdr-sup.toc
@@ -74,6 +75,34 @@
   (elt-sum [v]
     (str "str:" (.value v))))
 
+;; expr-str: generic expression summary ("sym:x", "int:1", "str:s",
+;; "call:sym:f(...)"). Calls nest through expr, so a call summary
+;; prints its operator and operands with the same printer.
+
+(defp expr-str [v] "?")
+
+(extend-type ast/Symbol
+  (expr-str [v]
+    (elt-sum v)))
+
+(extend-type ast/IntegerLit
+  (expr-str [v]
+    (elt-sum v)))
+
+(extend-type ast/StringLit
+  (expr-str [v]
+    (elt-sum v)))
+
+(extend-type ast/Call
+  (expr-str [v]
+    (str "call:" (expr-str (.operator v))
+         "(" (reduce (.operands v) ""
+                     (fn [acc e]
+                       (cond (str= acc "")
+                             (expr-str e)
+                            (str acc " " (expr-str e)))))
+         ")")))
+
 ;; vec-str: "[e1 e2 ...]" summary of a flat vector of atoms.
 (defn vec-str [v]
   (str "["
@@ -140,6 +169,16 @@
           (println name " FAIL got: " kind " " (str (match-val res))
                    " " (match-input res)))))
 
+(defn check-call [name res expect-sum expect-input]
+  (let [kind (res-kind res)
+        val (match-val res)]
+    (cond (and (str= kind "match")
+               (str= (expr-str val) expect-sum)
+               (str= (match-input res) expect-input))
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (match-input res)))))
+
 ;; --- Runners ---------------------------------------------------------------
 
 (def parse-failed
@@ -174,6 +213,23 @@
   (check-vector "t16-vec-ws-inside" (run-expr "[  1   ]") "[int:1]" "")
   (check-vector "t17-vec-stop" (run-expr "[1] junk") "[int:1]" " junk")
   (check-error-kind "t18-vec-unterminated" (run-expr "[1 2"))
-  (check-error-kind "t19-paren-is-call" (run-expr "(foo)"))
+  (check-call "t19-call-basic" (run-expr "(foo)") "call:sym:foo()" "")
+  (check-call "t20-call-mixed-operands" (run-expr "(foo a 1 \"s\")")
+             "call:sym:foo(sym:a int:1 str:s)" "")
+  (check-call "t21-call-ws-inside" (run-expr "(  foo  a  )")
+             "call:sym:foo(sym:a)" "")
+  (check-call "t22-call-nested-op" (run-expr "((foo) bar)")
+             "call:call:sym:foo()(sym:bar)" "")
+  (check-call "t23-call-nested-operand" (run-expr "(outer (inner x))")
+             "call:sym:outer(call:sym:inner(sym:x))" "")
+  (check-call "t24-call-nested-deep" (run-expr "(a (b (c 1)))")
+             "call:sym:a(call:sym:b(call:sym:c(int:1)))" "")
+  (check-call "t25-call-str-operand" (run-expr "(f \"s\")")
+             "call:sym:f(str:s)" "")
+  (check-call "t26-call-neg-int-operand" (run-expr "(f -42)")
+             "call:sym:f(int:-42)" "")
+  (check-call "t27-call-stop" (run-expr "(foo a b) junk")
+             "call:sym:foo(sym:a sym:b)" " junk")
+  (check-error-kind "t28-call-unterminated" (run-expr "(foo a b"))
   0
   )

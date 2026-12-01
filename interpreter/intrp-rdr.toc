@@ -400,12 +400,10 @@
         text (string-body loc)]
     (ast/StringLit text loc)))
 
-;; --- Expression dispatcher (step 1) -------------------------------------
+;; --- Expression dispatcher (steps 1-2) --------------------------------------
 ;;
-;; expr: the expression parser for step 1 - atoms and vector literals.
-;; The call form and everything else a full tree needs is the next step
-;; (a "(" in the input is a NUL here). Dispatches on the first
-;; non-whitespace char:
+;; expr: the expression parser - atoms, vector literals and the call
+;; form. Dispatches on the first non-whitespace char:
 ;;
 ;;   "        -> string-lit
 ;;   digit    -> int-lit
@@ -415,40 +413,41 @@
 ;;              match-truncating fold folds the fallback in
 ;;   symbol-start chars -> full-symbol
 ;;   "["      -> vec-literal (elements are full expressions)
+;;   "("      -> call-expr (operator and every operand are full expressions)
 ;;
 ;; Everything else NULs - the collapse's line-0 seed turns it into the
 ;; "no parse" error. The dispatcher is a single DUP-safe Parser whose
 ;; f dispatches once per application (docs/reader-design.md, section 3.5)
 ;; - nothing here is a sup of parsers; each leaf carries its own
-;; internal sup. vec-literal and expr are mutually recursive named
-;; defns (docs/toccata-style.md); expr calls vec-literal, which is
-;; defined after it, so the placeholder (def vec-literal) crutch is
-;; used to make the whole parse visible (docs/new-compiler-plan.md,
+;; internal sup. expr, vec-literal and call-expr are mutually recursive
+;; named defns (docs/toccata-style.md); expr calls vec-literal and
+;; call-expr before either is defined, so the (def ...) placeholder
+;; crutches make the whole parse visible (docs/new-compiler-plan.md,
 ;; forward-reference crutch).
 
 (def vec-literal)
+(def call-expr)
 
 (defn expr []
-  (Parser (fn [state]
-    (let [s (skip-whitespace state)
-          input (.input s)]
-      (cond
-        (str-prefix? "\"" input)
-        ((.f string-lit) s)
+(Parser
+(fn [state]
+(let [s (skip-whitespace state)
+input (.input s)]
+(cond
+(str-prefix? "\"" input)
+((.f string-lit) s)
+(is-digit input)
+((.f int-lit) s)
+(str-prefix? "-" input)
+((.f (alt int-lit full-symbol)) s)
+(symbol-start? input)
+((.f full-symbol) s)
+(str-prefix? "[" input)
+((.f (vec-literal)) s)
+(str-prefix? "(" input)
+((.f (call-expr)) s)
+(|))))))
 
-        (is-digit input)
-        ((.f int-lit) s)
-
-        (str-prefix? "-" input)
-        ((.f (alt int-lit full-symbol)) s)
-
-        (symbol-start? input)
-        ((.f full-symbol) s)
-
-        (str-prefix? "[" input)
-        ((.f (vec-literal)) s)
-
-        (|))))))
 
 (defn vec-literal []
   (for [_ (literal "[")
@@ -457,6 +456,22 @@
         _ whitespace
         _ (literal "]")]
     elements))
+
+;; --- Call form (step 2) -----------------------------------------------
+;;
+;; call-expr: '( operator operand* )'. The operator and every operand are
+;; full expressions, so calls and nested vectors/calls/atoms all nest
+;; through expr. Built with a single for; recursion goes through expr via
+;; the (def call-expr) placeholder crutch (forward-reference).
+
+(defn call-expr []
+(for
+[_ (literal "(") _ whitespace loc location
+operator (expr)
+operands (many (expr))
+_ whitespace _ (literal ")")]
+(ast/Call operator operands loc)))
+
 
 
 
