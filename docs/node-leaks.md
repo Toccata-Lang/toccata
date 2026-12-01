@@ -3,6 +3,14 @@
 A field guide to diagnosing "remaining nodes: N" leaks in new-toc generated
 programs, distilled from the `closure-capture-sup` regression investigation.
 
+> **STATUS (2026-11-28):** the `closure-capture-sup` leak described below is
+> **FIXED** — a fresh build of `regression-tests/closure-capture-sup.c`
+> against current `new.c` prints `remaining nodes: 0` (the closure dup is now
+> `f_20 = dupeArg(f_20, &f_20_1, 39)`, label 39, was 36). The investigation
+> sections below are historical. The **currently open** leak is a different one —
+> duplicating a LAM-*chain* closure value — see
+> [Currently open leak](#currently-open-leak-duplam-over-a-lam-chain-closure-2026-11-28).
+
 ## The symptom
 
 Built with `-DCHECK_MEM_LEAK=1 -DSAFETY=1 -DSTATS=1`, a clean program prints:
@@ -239,7 +247,7 @@ never invoked (ERA meets a VAR, not a bare LAZ).
 | `eraVar`: swap `era` instead of `ERA` (preserve label) | No effect (eraLab is 0 throughout). |
 | Add `interactions[ERA][LAZ]=&eraLaz` (mirror reference) | Handler never called (0 invocations). |
 
-## Confirmed root cause (2026-09-16, instrumented scratch build)
+## Confirmed root cause (FIXED — see status banner; 2026-09-16, instrumented scratch build)
 
 Traced end-to-end in `scratch/sup/` (extra logging in `dupSup`/`forceLazy`/
 `negVar`/`eraVar`; full sequence in `scratch/sup/NOTES.md` and
@@ -283,7 +291,7 @@ Also confirmed: `reference-new.c` has the **identical** `duplam`/
 `makeLazyDup` — it is not an oracle that avoids this; the bug is fundamental to
 the lazy machine as written.
 
-## Open question / likely real fix direction
+## Open question / likely fix direction (RESOLVED — the leak no longer reproduces; see status banner)
 
 The leak is that the **shared body** (and thus the captured `V` inside it) is
 evaluated once while it needs per-branch independence when one branch resolves
@@ -302,6 +310,123 @@ SUP(36). The label-correlation and lifecycle-count steps both point at the
 `vect-reduce` closure dup (`f_20 = dupeArg(f_20, &f_20_1, 36)`) as the source
 of the unbalanced SUPs. The fix direction (duplicate, don't share, the
 captured location under a live closure SUP) is unchanged.
+
+## Currently open leak: dupLam over a LAM-chain closure (2026-11-28)
+
+A distinct, still-reproducing leak found in `test.toc` (repo root). **No
+`dupSup` EXPAND is involved** — the fixed bug above does not recur. Do not
+confuse the two.
+
+### The test
+
+```
+(defn E [i e]
+  e)
+
+(defn I [i e]
+  (i E))
+
+(def insert)
+(defn insert [n]
+  (n (fn [p xs i e]
+       (xs I E))
+     E))
+
+(main [args]
+      (let [ins (insert I)
+            ins (fn [x]
+                  (ins (ins x)))]
+        (ins E)))
+```
+
+Fresh build (`-DCHECK_MEM_LEAK=1 -DSAFETY=1 -DSTATS=1`) prints
+`bad result LAM (5) pair` and `remaining nodes: 15`. Leak dump (scratch build
+with the per-pair loop enabled in `checkBuff`):
+
+```
+022  SUP 145 010    FREE      <- SUP(0x145 = 325), one port FREE
+... (14 more pairs: LAM copies, VARs, LAZ thunks, APPs, REF E / REF I)
+```
+
+Label 325 decimal is the dup in `main`:
+`ins_5 = dupeArg(ins_5, &ins_5_1, 325);` in the generated C.
+
+### Mechanism (instrumented scratch build, full trace in the 54-line log)
+
+1. `ins = (insert I)` is a **runtime value** that is a **partially-applied
+   closure — a chain of LAMs**. The rebind `ins (fn [x] (ins (ins x)))` uses
+   it twice, so codegen dup's the *value* (DUP label 325).
+2. `DUP(325)` meets the LAM: `dupLam` splits it — two LAM copies, one
+   `SUP(325)` over their param ports, body shared via
+   `makeLazyDup(325, body)`.
+3. The shared body is **itself a LAM** (the closure is a chain). Forcing it
+   re-triggers `dupLam` on the next LAM level: the `makeLazyDup`-planted
+   `DUP(325)` meets that LAM → a **second** `SUP(325)`. One SUP per LAM level.
+   Trace: `029: DUP 325 + LAM -> dupLam CREATE`, `031: DUP 325 +
+   LAM -> dupLam CREATE`.
+4. The program's **result is itself a (partially-applied) closure**, not a
+   value. The result handler (`runtime3.c`, `default:` case) prints
+   `bad result LAM` and does `interact(ERA, result)`.
+5. That final ERA sweep does **not** collect the in-flight duplication
+   scaffolding. Count: **2 SUP(325) created (dupLam), 1 erased (eraSup), 0
+   annihilated (dupSup), 0 EXPAND** → 1 SUP stranded with its ~14 surrounding
+   pairs (l1/l2 LAM copies, VAR ports, LAZ thunks, APPs). The surviving
+   component is cyclic and self-contained (the dump shows `APP 00c <->
+   LAZ 018` and `VAR 012 <-> APP 014` cycles), i.e. orphaned from the erased
+   result. Note `new.c` has no `ERA/LAZ` row; the run never crashes, so the
+   final ERA never meets a bare LAZ — it simply never reaches this component.
+
+### Minimal repro
+
+```
+(defn E [i e]
+  e)
+
+(defn mk [n]
+  (fn [a b]
+    (n a b)))
+
+(main [args]
+  (let [c (mk E)]
+    ((fn [x] (c (c x))) 1)))
+```
+
+Leaks 17 pairs with **two** stranded `SUP 145` (label 325) nodes,
+`dupLam=2 / eraSup=0 / annih=0`. Same signature as `test.toc`.
+
+### Differentiators (all verified clean, `remaining nodes: 0`)
+
+| Variant | Leaks? |
+|---------|--------|
+| Return a plain closure, no dup | no |
+| Dup a simple (single-LAM) closure, value result | no |
+| Dup a simple closure, closure result | no |
+| Dup a closure that is never forced (returned unapplied) | no |
+| **Dup a LAM-chain closure value, forced, closure result** | **yes** |
+
+So the trigger is: DUP over a LAM-*chain* closure **value** (a runtime result,
+not an inlined lambda literal — literals get inlined and never emit the
+`dupeArg`) + the dup is forced + the program's result is an unforced closure.
+
+### Open question / next steps
+
+Why does the final `interact(ERA, result)` fail to collect the orphaned
+component? Two candidates to distinguish: (a) the scaffolding is genuinely
+disconnected from the result graph at the moment of the sweep (something
+severs it during the last reductions), or (b) the sweep reaches a boundary
+node (VAR/SUB/LAZ) whose handler short-circuits and leaves the shared body
+behind. Next concrete step: log the result root's location and walk the
+sweep's ERA interactions (the 54-line interact log in the scratch build ends
+with a run of `ERA + REF/VAL` erases — check whether any of them is the
+result LAM and where the walk stops). A fix in the result handler (fully
+collect the LAM result's reachable graph, including unforced LAZ contents) or
+in `dupLam`/`makeLazyDup` (do not strand a SUP tail for a closure that will
+not be fully applied) are the two candidate directions; neither has been
+tested yet.
+
+Scratch build with the instrumentation: `scratch/testleak/` (patched
+`new.c` with `checkBuff` pair dump + SUP lifecycle + per-interaction log to
+`sup-log.txt`).
 
 ## Checklist for a new leak
 

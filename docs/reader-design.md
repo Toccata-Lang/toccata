@@ -144,13 +144,18 @@ Consequences for the reader:
 
 Design rule: a combinator that offers alternatives must return **one
 `Parser`** whose `f` builds a fresh sup of *results* per application —
-never a sup of parsers. Shape identified during the t47 investigation
-(then reverted — not in the tree):
+never a sup of parsers. This is the `alt` combinator, **in the tree**
+(commit 5528da8; `optional` and `many`/`many-step` route through it and
+t47 passes through it):
 
     (defn alt [pa pb]
       (Parser (fn [s]
                 (| ((.f pa) s)
                    ((.f pb) s)))))
+
+The sup built above is a sup of `ParserResults` (leaf level), never a sup
+of `Parser` values — and `alt` itself is a single, DUP-safe `Parser`
+value.
 
 ## 4. Current state of the reader (`interpreter/intrp-rdr.toc`)
 
@@ -174,28 +179,46 @@ Self-contained library (no `main`). Its only import is
 ### 4.2 Results + pick
 - `defp pick-result [r acc]` (the fold for the top-level collapse).
 - `deftype ParserResults` with two ctors, each carrying `str-vect`,
-  `flat-map`, `map`, and `pick-result` impls:
-  - `ParserMatch [value state]` — `flat-map` applies the continuation;
-    `pick-result` returns the match (truncates).
-  - `ParserError [msg state]` — `flat-map short-circuits` (continuation
-    never runs); `pick-result` merges, keeping the larger line.
+  `map`, `next-step`, and `pick-result` impls:
+  - `ParserMatch [value state]` — `next-step`/`flat-map` applies the
+    continuation; `pick-result` returns the match (truncates).
+  - `ParserError [msg state]` — `next-step`/`flat-map` short-circuits
+    (continuation never runs); `pick-result` merges, keeping the larger
+    line (ties keep the left leaf — the fold runs the right leaf first).
+  - Drivers access the underlying function via the `f` field
+    (`(.f parser)`); internally, `next-step` uses the `parser-fn` hook
+    on the result value.
 
 ### 4.3 Character predicates
 - `is-alpha [c]`, `is-digit [c]` (via `char-code`).
 - `symbol-start? [s]` — string **starts** with a symbol-start char
   (alpha, or the specials `.` `_` `<` `>` `=` `+` `-` `*` `/`).
-- `symbol-continue? [c]` — start chars plus digits `?` `!`.
+- `symbol-continue? [c]` — alpha, digits, and the specials
+  `.` `_` `<` `>` `=` `+` `-` `*` `?` `!` (i.e. start chars minus `/`, plus
+  digits and `?` `!`). `/` is a symbol-start char but not a continue
+  char.
 - `run-length [s pred]` — how many leading chars satisfy `pred`
   (self-recursive scan of data, not a parse — no `fix`).
 
 ### 4.4 The `Parser` type + helpers
 - `deftype Parser [f]` where `f` is `state -> ParserResults`; carries
-  `str-vect`, `map`, `flat-map`.
+  `str-vect`, `parser-fn` (the internal hook — driver field access is
+  `(.f p)`), `map`, `flat-map`.
 - `error [msg]` → a parser that always yields `ParserError`.
 - `always [v]` → a parser that yields `ParserMatch v` without consuming.
-- `optional [p]` → `( | p (always ""))` — **latent §3.5 violation** (a
-  sup of parser values); dormant only because it is used once per call
-  site today.
+- `alt [pa pb]` — ONE `Parser` (DUP-safe; §3.5): each application builds
+  a fresh sup of **results** from `pa`, then from `pb`
+  (`| ((.f pa) s) ((.f pb) s)`). In the tree since commit 5528da8;
+  `optional` and `many`/`many-step` route through it and t47 passes
+  through it.
+- `optional [p]` → `(alt p (always ""))` — no longer a sup of parser
+  values; no latent §3.5 pattern.
+- `many-step [p]` — zero-or-more remainder: an `alt` of a one-or-more
+  branch (`x` from `p`, then `many-step p`, `conj` onto the tail) and an
+  `always []` leaf; the match-truncating fold lets the one-or-more
+  branch win whenever it matches.
+- `many [p]` — `Parser` wrapper that runs `many-step p` and reverses
+  the (tail-first) accumulated vector.
 
 ### 4.5 Leaf parsers built so far
 - `comment` — match a `;` comment, return its raw text.
@@ -203,8 +226,10 @@ Self-contained library (no `main`). Its only import is
 - `literal [text]` — match an exact string prefix; value = the literal;
   no match → `(|)`.
 - `location` — `ast/Location` for the state's file and line.
-- `symbol` — skip whitespace, consume a run of symbol-continue chars;
-  value = the raw text.
+- `symbol` — consume a run of symbol-continue chars starting at the
+  state's input (whitespace is NOT skipped here — callers such as
+  `full-symbol`/`int-lit`/`string-lit` skip whitespace first); value
+  = the raw text; no leading match → `(|)`.
 - `full-symbol` — a `symbol` run then an optional `"/name"` side; value =
   `ast/Symbol [ns name loc]`. Built with a **`for`** comprehension. The
   ns/bare branch is a p-branch (not a p-alt): the bare form is a prefix of
@@ -230,6 +255,9 @@ Self-contained library (no `main`). Its only import is
   = `ast/StringLit [text loc]`. Built with a **`for`** comprehension.
 
 ### 4.6 Not built yet (the remaining pieces)
+(`alt` and the string/integer/symbol/full-symbol/`many` leaf parsers
+already exist and are verified by the driver — see §4.5.)
+
 For a complete reader, still to add (the expression parsers are next):
 - expression parser: calls, `let`, `cond`, `fn`, `->` threading (the
   recursive core — everything else composes through it), `.field`
@@ -259,13 +287,20 @@ For a complete reader, still to add (the expression parsers are next):
   Imports `intrp-rdr.toc` as `rdr` and `intrp-ast.toc` as `ast`. Provides a
   result-inspection protocol kit (`res-kind`/`match-val`/`match-input`/
   `err-msg`/`err-input`), trivial hand-rolled parsers (`parse-a`/`parse-b`),
-  check helpers, and the `run`/`run-full`/`parse-result` wrappers that apply
-  the **single top-level `collapse rdr/pick-result`** with a `parse-failed`
-  seed. Test cases t1–t19 cover the monad mechanics (unit/bind/alt/error/
-  pick-result) and the `symbol`/`full-symbol` parsers.
-- **Repo-root copies** `intrp-ast.toc`, `intrp-rdr.toc`, `intrp-ebnf.toc`
-  (in the repo root, not `interpreter/`) are **older duplicates** — the
-  canonical reader files live in `interpreter/`.
+  check helpers, and the `run`/`run-full`/`run-int`/`run-str`/`run-many`/
+  `parse-result` wrappers that apply the **single top-level `collapse
+  rdr/pick-result`** with a `parse-failed` seed. 49 check invocations
+  span t1–t47, covering the monad mechanics (unit/alt/error/pick-result)
+  and the `symbol`/`full-symbol`/`int-lit`/`string-lit`/`many` parsers.
+  Note: the driver's header comment promises **t2 (bind)** and **t7
+  (symbol leading whitespace)** — those two checks are **not** in the body.
+  The bind semantics is exercised by t4 (flat-map chaining through
+  `next-step`); t7's intent is covered by t16 (`full-symbol` over leading
+  whitespace). An unconditional t7 would FAIL: `symbol` never skips
+  whitespace (the callers do), and `symbol` on `" abc"` NUL-matches.
+- **Repo-root copies** — the canonical reader files live in
+  `interpreter/`. (Only `intrp-ebnf.toc` remains at the root now; the
+  `intrp-ast.toc`/`intrp-rdr.toc` root copies are gone.)
 
 ## 6. How to build / verify
 
@@ -273,7 +308,10 @@ For a complete reader, still to add (the expression parsers are next):
   through `new-toc` + clang and runs it. The run passes iff **every check
   prints `OK`** (a mismatch prints a `FAIL` line). `main`'s body is a bare
   sequence of side-effecting checks; the machine runs every reachable side
-  effect at least once, not in source order.
+  effect at least once, not in source order. Known flakiness: `new-toc`
+  can segfault transiently during the load (observed 2026-11-30, exit 139)
+  — retry (up to 5x); a clean load + run means all 49 checks print OK
+  (`malloc diff: 0`, `remaining nodes: 0`).
 - **Load the library standalone:** `./new-toc interpreter/intrp-rdr.toc`
   should print `*** Loaded interpreter/intrp-rdr.toc` and no other error
   lines. For a library (no `main`), **exit 134 is the normal clean-load
@@ -375,3 +413,16 @@ broader than scope (a). Confirm before assuming.
   the same latent pattern (§4.4); (c) a secondary `probe-many-sup`
   symptom (1974 leaked pairs, non-deterministic loss of `println` side
   effects) was never minimized — likely the same root cause.
+- (2026-11-30) The `alt` fix is **back in the tree** (commit 5528da8):
+  `interpreter/intrp-rdr.toc` has `alt` (§3.5) routed by `optional` and
+  by `many`/`many-step`, and `rdr-sup.toc` t47 (`many` over an
+  alternation) calls it. Verified with `make rdr-sup` after one transient
+  new-toc segfault + one retry: all 49 checks print OK, exit 0,
+  `malloc diff: 0`, `remaining nodes: 0`. `optional` no longer has the
+  latent §3.5 pattern ((b) is closed). Open: (c) — the `probe-many-sup`
+  secondary symptom (1974 leaked pairs, non-deterministic loss of
+  `println` side effects) remains unminimized; also, the driver's header
+  comment promises t2 (bind) and t7 (symbol leading whitespace), which
+  are not in the body (see §5). Next: the expression parsers (the
+  recursive core — calls first), reusing `alt`/`many` and the new leaf
+  parsers.
