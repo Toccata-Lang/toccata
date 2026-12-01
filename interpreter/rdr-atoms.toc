@@ -1,0 +1,179 @@
+;;; interpreter/rdr-atoms.toc - expression dispatcher verification driver.
+;;;
+;;; Exercises the expr dispatcher added to intrp-rdr.toc (step 1 of the
+;;; recursive expression parser): atoms (int, symbol, string) and vector
+;;; literals of atoms. The call form and everything else a full tree
+;;; needs is the next step; a "(" in the input is a NUL here.
+;;;
+;;; Every test case runs through ONE collapse over the dispatched parser
+;;; (the shared top-level pick-result fold, see interpreter/rdr-sup.toc
+;;; header for the mechanics), seeded with the line-0 "no parse" error.
+;;; main is a bare sequence: each check is a side-effecting workflow,
+;;; and the machine runs every reachable side effect at least once, not
+;;; in source order. A check prints OK on a match and FAIL on a
+;;; mismatch (the t-numbering is not 1:1 with the checks - the vector
+;;; cases exercise the same dispatcher with the vector path).
+(add-ns rdr (module "intrp-rdr.toc"))
+(add-ns ast (module "intrp-ast.toc"))
+
+;; --- Result inspection -----------------------------------------------
+;;
+;; Tag protocol + guarded per-ctor extraction (union-typed values).
+
+(defp res-kind [r])
+(defp match-val [r] "")
+(defp match-input [r] "")
+(defp err-msg [r] "")
+(defp err-input [r] "")
+
+(extend-type rdr/ParserMatch
+  (res-kind [e]
+    "match")
+  (match-val [m]
+    (.value m))
+  (match-input [m]
+    (.input (.state m))))
+
+(extend-type rdr/ParserError
+  (res-kind [e]
+    "error")
+  (err-msg [e]
+    (.msg e))
+  (err-input [e]
+    (.input (.state e))))
+
+;; --- Per-ctor value summaries --------------------------------------------
+
+(defp sym-ns [v] "")
+(defp sym-name [v] "")
+(defp int-val [v] "")
+(defp str-val [v] "")
+(defp elt-sum [v] "?")
+
+(extend-type ast/Symbol
+  (sym-ns [v]
+    (.ns v))
+  (sym-name [v]
+    (.sym-name v))
+  (elt-sum [v]
+    (let [ns (.ns v)]
+      (cond (= ns ast/no-symbol)
+            (str "sym:" (.sym-name v))
+
+            (str "ns:" ns "/" (.sym-name v))))))
+
+(extend-type ast/IntegerLit
+  (int-val [v]
+    (str (.value v)))
+  (elt-sum [v]
+    (str "int:" (str (.value v)))))
+
+(extend-type ast/StringLit
+  (str-val [v]
+    (.value v))
+  (elt-sum [v]
+    (str "str:" (.value v))))
+
+;; vec-str: "[e1 e2 ...]" summary of a flat vector of atoms.
+(defn vec-str [v]
+  (str "["
+       (reduce v ""
+              (fn [acc e]
+                (cond (str= acc "")
+                      (elt-sum e)
+
+                      (str acc " " (elt-sum e)))))
+       "]"))
+
+;; --- Checks ------------------------------------------------------------
+
+(defn check-int [name res expect-val expect-input]
+  (let [kind (res-kind res)
+        val (match-val res)]
+    (cond (and (not (str= kind "error"))
+               (str= (int-val val) expect-val)
+               (str= (match-input res) expect-input))
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (int-val val) " "
+                   (match-input res)))))
+
+(defn check-symbol [name res expect-ns expect-name expect-input]
+  (let [kind (res-kind res)
+        val (match-val res)]
+    (cond (and (not (str= kind "error"))
+               (= (sym-ns val) expect-ns)
+               (str= (sym-name val) expect-name)
+               (str= (match-input res) expect-input))
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (sym-ns val) "/"
+                   (sym-name val) " " (match-input res)))))
+
+(defn check-str [name res expect-val expect-input]
+  (let [kind (res-kind res)
+        val (match-val res)]
+    (cond (and (not (str= kind "error"))
+               (str= (str-val val) expect-val)
+               (str= (match-input res) expect-input))
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (str-val val) " "
+                   (match-input res)))))
+
+(defn check-vector [name res expect-sum expect-input]
+  (let [kind (res-kind res)
+        val (match-val res)]
+    (cond (and (str= kind "match")
+               (str= (vec-str val) expect-sum)
+               (str= (match-input res) expect-input))
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (str val) " "
+                   (match-input res) " " (err-msg res)))))
+
+(defn check-error-kind [name res]
+  (let [kind (res-kind res)]
+    (cond (str= kind "error")
+          (println name "OK")
+
+          (println name " FAIL got: " kind " " (str (match-val res))
+                   " " (match-input res)))))
+
+;; --- Runners ---------------------------------------------------------------
+
+(def parse-failed
+  (rdr/ParserError "no parse" (rdr/make-state "" "rdr-atoms.toc" 0)))
+
+(defn run-expr [input]
+  (collapse rdr/pick-result
+            ((.f (rdr/expr)) (rdr/make-state input "rdr-atoms.toc" 1))
+            parse-failed))
+
+;; --- Test cases ---------------------------------------------------------
+
+(defn main [argv]
+  (check-int "t1-int-basic" (run-expr "42") "42" "")
+  (check-int "t2-int-neg" (run-expr "-42") "-42" "")
+  (check-int "t3-int-neg-ws" (run-expr "  -7  ") "-7" "  ")
+  (check-int "t4-int-stop" (run-expr "42x") "42" "x")
+  (check-symbol "t5-dash-foo-symbol" (run-expr "-foo") ast/no-symbol
+               "-foo" "")
+  (check-symbol "t6-lone-dash-symbol" (run-expr "-") ast/no-symbol
+               "-" "")
+  (check-symbol "t7-symbol-basic" (run-expr "foo") ast/no-symbol "foo" "")
+  (check-symbol "t8-symbol-ns" (run-expr "ns/name") "ns" "name" "")
+  (check-symbol "t9-symbol-stop" (run-expr "foo bar") ast/no-symbol
+               "foo" " bar")
+  (check-str "t10-str-basic" (run-expr "\"hi\" rest") "hi" " rest")
+  (check-str "t11-str-empty" (run-expr "\"\"") "" "")
+  (check-str "t12-str-esc" (run-expr "\"a\\\"b\"") "a\\\"b" "")
+  (check-vector "t13-vec-empty" (run-expr "[]") "[]" "")
+  (check-vector "t14-vec-one" (run-expr "[1]") "[int:1]" "")
+  (check-vector "t15-vec-mixed" (run-expr "[1 sym \"s\"]") "[int:1 sym:sym str:s]" "")
+  (check-vector "t16-vec-ws-inside" (run-expr "[  1   ]") "[int:1]" "")
+  (check-vector "t17-vec-stop" (run-expr "[1] junk") "[int:1]" " junk")
+  (check-error-kind "t18-vec-unterminated" (run-expr "[1 2"))
+  (check-error-kind "t19-paren-is-call" (run-expr "(foo)"))
+  0
+  )

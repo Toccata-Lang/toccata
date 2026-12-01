@@ -141,6 +141,15 @@ rdr-sup: new-toc interpreter/intrp-rdr.toc interpreter/rdr-sup.toc hvm-core.toc
 	$(CC) $(CFLAGS) -o rdr-sup $(TOC_FLAGS) $(LDFLAGS) rdr-sup.c new.c runtime3.c graph.c
 	./rdr-sup
 
+.PHONY: rdr-atoms
+rdr-atoms: new-toc interpreter/intrp-ast.toc interpreter/intrp-rdr.toc interpreter/rdr-atoms.toc hvm-core.toc
+	./new-toc interpreter/rdr-atoms.toc > rdr-atoms.tmp
+	awk '/^#$$/ { printf "#line %d \"m.c\"\n", NR+1, "rdr-atoms.c"; next; } { print; }' rdr-atoms.tmp > rdr-atoms.c
+	clang-format -i rdr-atoms.c
+	rm rdr-atoms.tmp
+	$(CC) $(CFLAGS) -o rdr-atoms $(TOC_FLAGS) $(LDFLAGS) rdr-atoms.c new.c runtime3.c graph.c
+	./rdr-atoms
+
 # Parser-generator drivers (docs/parser-generator-plan.md)
 .PHONY: emit-pred
 emit-pred: new-toc interpreter/intrp-grammar.toc interpreter/intrp-emit.toc interpreter/emit-pred.toc hvm-core.toc

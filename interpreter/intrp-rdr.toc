@@ -400,4 +400,63 @@
         text (string-body loc)]
     (ast/StringLit text loc)))
 
+;; --- Expression dispatcher (step 1) -------------------------------------
+;;
+;; expr: the expression parser for step 1 - atoms and vector literals.
+;; The call form and everything else a full tree needs is the next step
+;; (a "(" in the input is a NUL here). Dispatches on the first
+;; non-whitespace char:
+;;
+;;   "        -> string-lit
+;;   digit    -> int-lit
+;;   "-"      -> alt(int-lit, full-symbol): "-42" is an int, but "-foo"
+;;              (and a lone "-") must fall through to the symbol
+;;              parser - int-lit NULs on "-" with no digits, and the
+;;              match-truncating fold folds the fallback in
+;;   symbol-start chars -> full-symbol
+;;   "["      -> vec-literal (elements are full expressions)
+;;
+;; Everything else NULs - the collapse's line-0 seed turns it into the
+;; "no parse" error. The dispatcher is a single DUP-safe Parser whose
+;; f dispatches once per application (docs/reader-design.md, section 3.5)
+;; - nothing here is a sup of parsers; each leaf carries its own
+;; internal sup. vec-literal and expr are mutually recursive named
+;; defns (docs/toccata-style.md); expr calls vec-literal, which is
+;; defined after it, so the placeholder (def vec-literal) crutch is
+;; used to make the whole parse visible (docs/new-compiler-plan.md,
+;; forward-reference crutch).
+
+(def vec-literal)
+
+(defn expr []
+  (Parser (fn [state]
+    (let [s (skip-whitespace state)
+          input (.input s)]
+      (cond
+        (str-prefix? "\"" input)
+        ((.f string-lit) s)
+
+        (is-digit input)
+        ((.f int-lit) s)
+
+        (str-prefix? "-" input)
+        ((.f (alt int-lit full-symbol)) s)
+
+        (symbol-start? input)
+        ((.f full-symbol) s)
+
+        (str-prefix? "[" input)
+        ((.f (vec-literal)) s)
+
+        (|))))))
+
+(defn vec-literal []
+  (for [_ (literal "[")
+        _ whitespace
+        elements (many (expr))
+        _ whitespace
+        _ (literal "]")]
+    elements))
+
+
 
