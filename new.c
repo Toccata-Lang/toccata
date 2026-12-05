@@ -1318,6 +1318,7 @@ static void fcStore(Location loc, Term term) {
 // of 'd'.
 static Term fcDupCell(Location c) {
   // TODO: make this a lazy DUP
+  BOOM("fcDupSell");
   Term d = makePair(DUP, newDupLabel(), SUB, SUB);
   Term cur = swap(c, newTerm(VAR, 0, portLoc(1, d)));
   // the cell was a hole: plant a deferred redex so the value that
@@ -1337,6 +1338,11 @@ static void fcCopyLoc(Location L) {
   if (fcMap[L >> 1]) {
     return;
   }
+
+#ifdef STATS
+  atomic_fetch_add_explicit(&rdxCount, 1, memory_order_relaxed);
+#endif
+
   Location Ln = allocPair();   // the copy of pair L
   fcMap[L >> 1] = Ln + 1;
 

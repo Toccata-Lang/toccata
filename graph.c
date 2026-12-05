@@ -13,8 +13,7 @@ char *noOutline =  "x%d_%x [label=\"%s\",  height=0.4, width=0.4, fixedsize=true
 char *nodeXlblFormat =  "x%d_%x [label=\"%s\",  height=0.4, width=0.4, fixedsize=true,  shape=triangle, orientation=%d, xlabel=\"%s\"]\n";
 char *eraseFormat =  "x%d_%x [label=\"\", height=0.1, width=0.1, color=black, fixedsize=true,  shape=circle, style=filled]\n";
 
-char *nodeLabels[25] = {"V", " ", " ", " ", " ", "L", "A", "F", "V", "S", "D",
-                        " ", " ", "#", "#", "Z"};
+char *nodeLabels[25] = {"V", " ", " ", "L", "A", "S", "D", "Z", "V", " ", " ", " ", " ", " ", "#", "#"};
 
 typedef struct graphNode {
   Term trm;

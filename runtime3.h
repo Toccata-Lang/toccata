@@ -47,12 +47,6 @@ typedef struct Value {
 typedef struct {
   TYPE_SIZE type;
   REFS_SIZE refs;
-  Location trmLoc;
-  char padding[sizeof(Value *) - sizeof(Location)];
-} TermVal;
-typedef struct {
-  TYPE_SIZE type;
-  REFS_SIZE refs;
   int64_t hashVal;
   Value *parent;
   int64_t len;
@@ -73,6 +67,12 @@ typedef struct {
   VectorNode *root;
   Term tail[VECTOR_ARRAY_LEN];
 } Vector;
+typedef struct {
+  TYPE_SIZE type;
+  REFS_SIZE refs;
+  Location trmLoc;
+  Vector closures;
+} TermVal;
 typedef struct {
   TYPE_SIZE type;
   REFS_SIZE refs;

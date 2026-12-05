@@ -299,6 +299,7 @@ TermVal *malloc_term() {
   }
   trm->refs = refsInit;
   trm->type = TermType;
+  trm->closures.refs = refsInit;
   return(trm);
 }
 
@@ -308,6 +309,17 @@ void freeTerm(Value *v) {
   Term trmVal = take(trm->trmLoc);
   v->next = freeTerms.head;
   freeTerms.head = v;
+
+  Vector *vect = &trm->closures;
+  VectorNode *root = vect->root;
+  if (root != (VectorNode *)NULL) {
+    dec_and_free((Term)root, 1);
+  }
+
+  for (int i = 0; i < VECTOR_ARRAY_LEN; i++) {
+    if (vect->tail[i] != 0)
+      dec_and_free(vect->tail[i], 1);
+  }
   pushRedex(ERA, trmVal);
 }
 
