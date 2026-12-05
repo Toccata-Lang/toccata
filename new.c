@@ -115,12 +115,10 @@ Lab termLab(Term term) {
 }
 
 char hasLocation(Term tree) {
-  Tag t = termTag(tree);
-
   if (tree == SUB)
     return 0;
   
-  switch(t) {
+  switch(termTag(tree)) {
   case VAL:
   case NUL:
   case REF:
@@ -128,11 +126,6 @@ char hasLocation(Term tree) {
   case I60:
   case F60:
     return 0;
-    break;
-
-    // Allow SUB terms to have locations
-  case SUB:
-    return termLab(tree) > 1;
     break;
 
   default:
@@ -911,9 +904,6 @@ void eraVal(Term neg, Term pos) {
 // After: both DUP aux ports connect to NUL (a and b erased)
 // DUP/NUL and DUP/NUM: both ports get the positive term
 void dupLeaf(Term neg, Term pos) {
-  if (termLab(neg) == 1)
-    BOOM("dupLeaf");
-
   if (termTag(pos) == VAL)
     incRef(pos, 1);
   move(portLoc(1, neg), pos);
@@ -1075,34 +1065,6 @@ Term getVar(Term var) {
 
 // distribute a negative through a SUP
 void negSup(Term neg, Term sup) {
-  if (termLab(sup) == 1) {
-    switch(termTag(neg)) {
-    case APP: {
-      printTerm("NEG", neg);
-      Term arg = getVar(get(portLoc(1, neg)));
-      interact(newTerm(DUP, termLab(sup), termLoc(sup)), arg);
-
-      Term cont = getVar(get(portLoc(2, neg)));
-      if (termTag(cont) != LAZ)
-	interact(cont, sup);
-    }
-      break;
-
-    case OPX:
-      BOOM("negSup");
-      break;
-      
-    case OPY:
-      BOOM("negSup");
-      break;
-      
-    default:
-      BOOM("negSup");
-      break;
-    }
-    return;
-  }
-
   Term tm1 = take(portLoc(1, sup));
   Term tm2 = take(portLoc(2, sup));
   if (termTag(tm1) == NUL) {
@@ -1175,13 +1137,11 @@ void dupLam(Term dup, Term lam) {
 // - Same label: annihilation — aux ports rewired, both nodes consumed
 // - Different labels: commutation/expansion — new SUP + LAZ/DUP chains
 void dupSup(Term dup, Term sup) {
-  if (termLab(dup) == 1 || termLab(sup) == 1)
-    BOOM("dupSup");
-
   Lab dupLab = termLab(dup);
   Lab supLab = termLab(sup);
 
   if (dupLab == supLab) {
+    // BOOM("Yep, still happens");
     // Annihilation: both nodes consumed
     // Take SUP's aux ports
     Term s1 = take(portLoc(1, sup));

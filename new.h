@@ -73,19 +73,19 @@ char *refName(Term ref);
 #define VAL 0x00 // positive native value
 #define VAR 0x01 // positive variable
 #define SUB 0x02 // negative possible deferred redex {- +}
-#define NUL 0x03 // positive eraser
-#define ERA 0x04 // negative eraser
-#define LAM 0x05 // positive constructor {- +}
-#define APP 0x06 // negative constructor {+ -}
-#define REF 0x07 // positive reference
+#define LAM 0x03 // positive constructor {- +}
+#define APP 0x04 // negative constructor {+ -}
+#define SUP 0x05 // positive duplicator {+ +}
+#define DUP 0x06 // negative duplicator {- -}
+#define LAZ 0x07 // positive lazy node {- +}
 #define VL1 0x08 // positive native value alias
-#define SUP 0x09 // positive duplicator {+ +}
-#define DUP 0x0a // negative duplicator {- -}
-#define OPX 0x0b // negative operation {+ -}
-#define OPY 0x0c // negative operation {+ -}
-#define I60 0x0d // positive 56 bit int
-#define F60 0x0e // positive 56 bit float
-#define LAZ 0x0f // positive lazy node {- +}
+#define REF 0x09 // positive reference
+#define NUL 0x0a // positive eraser
+#define ERA 0x0b // negative eraser
+#define OPX 0x0c // negative operation {+ -}
+#define OPY 0x0d // negative operation {+ -}
+#define I60 0x0e // positive 56 bit int
+#define F60 0x0f // positive 56 bit float
 typedef u32 Tag; // Tag is now just an unsigned integer
 
 // Operators
@@ -204,3 +204,5 @@ extern char *dupLabels[];
 
 char hasLocation(Term tree);
 int isCycle(Term tree, Location tgtLoc);
+
+Term wrapLam(Term lam);
