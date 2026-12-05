@@ -711,6 +711,13 @@ Term termVal(Term val) {
 }
 #endif
 
+Term wrapLam(Term lam) {
+  TermVal *tv = malloc_term();
+  tv->trmLoc = allocPair();
+  swap(tv->trmLoc, lam);
+  return (Term)tv;
+}
+
 // extract the requested number of native args. I60, F60, REF or VAL terms
 Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
   /*
@@ -762,12 +769,8 @@ Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
       break;
 
     case LAM: {
-      TermVal *tv = malloc_term();
-      tv->trmLoc = allocPair();
-      swap(tv->trmLoc, arg);
-
       // add it to argsStruct
-      argsStruct->args[argsStruct->count++] = (Term)tv;
+      argsStruct->args[argsStruct->count++] = wrapLam(arg);
       if (expected > 1)
 	// need to get more strict args
 	return strictArgs(ref, take(resultLoc), expected - 1, argsStruct);
@@ -1141,9 +1144,11 @@ void dupLam(Term dup, Term lam) {
     take(portLoc(2, dup));
     move(portLoc(1, dup), lam);
   } else {
-    Term duped = fastCopy(lam);
-    move(portLoc(1, dup), lam);
+    Term duped = wrapLam(lam);
+    incRef(duped, 1);
+    move(portLoc(1, dup), duped);
     move(portLoc(2, dup), duped);
+
     /*
     Lab lamLab = termLab(lam);
     Lab dupLab = termLab(dup);
