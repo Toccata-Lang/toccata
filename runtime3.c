@@ -300,6 +300,13 @@ TermVal *malloc_term() {
   trm->refs = refsInit;
   trm->type = TermType;
   trm->closures.refs = refsInit;
+  trm->closures.type = VectorType;
+  trm->closures.refs = refsInit;
+  trm->closures.count = 0;
+  trm->closures.shift = 5;
+  trm->closures.root = (VectorNode *)0;
+  trm->closures.hashVal = 0;
+  memset(&trm->closures.tail, 0, sizeof(Value *) * VECTOR_ARRAY_LEN);
   return(trm);
 }
 

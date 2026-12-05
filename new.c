@@ -704,10 +704,12 @@ Term termVal(Term val) {
 }
 #endif
 
+void fcOutsideLocs(Location L, Vector *out);
 Term wrapLam(Term lam) {
   TermVal *tv = malloc_term();
   tv->trmLoc = allocPair();
   swap(tv->trmLoc, lam);
+  fcOutsideLocs(tv->trmLoc, &tv->closures);
   return (Term)tv;
 }
 
@@ -1440,6 +1442,111 @@ static void fcCopyLoc(Location L) {
       fcStore(Ln +n-1, p);
     }
   }
+}
+
+// Walk the subnetwork rooted at the LAM 'root' (following VAR chains at the
+// root, read-only) and append the location of every cell that any VAR in
+// the network points at but which is outside the network (not reachable
+// from 'root').  The walk mirrors fcCopyLoc: it descends through pairs and
+// TermType boxes and follows VAR chains at every port, marking pairs visited
+// in the per-thread fcMap table (cleared on entry).
+//
+// A VAR chain's target cell — the cell the last VAR in the chain points at
+// — is classified by the term stored there:
+//   - bare SUB: the VAR points at a hole, which is outside — record it
+//   - a pair: the pair is reachable through this VAR, so it is inside the
+//     network — descend into it, record nothing
+//   - a leaf: the VAR points at a leaf cell outside the network — record it
+// The recorded location is appended to 'out' once per VAR chain that points
+// at it (no deduping).  'out' is the caller's mutable Vector; the locations
+// are stored as Locations cast to Value *.
+void fcOutsideVarsLoc(Location L, Vector *out);
+void fcOutsideVars(Term root, Vector *out) {
+  // follow VAR chains at the root (read-only)
+  while (termTag(root) == VAR)
+    root = get(termLoc(root));
+
+  // a leaf root has no subnetwork to walk
+  if (!hasLocation(root)) return;
+
+  // (re)build the visited table for this call
+  if (!fcMap) {
+    if (!buffSize)
+      BOOM("fcOutsideVars: called before hvmInit");
+    fcMapSize = buffSize >> 1;
+    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
+    if (!fcMap)
+      BOOM("fcOutsideVars: calloc");
+  }
+  memset(fcMap, 0, fcMapSize * sizeof(u32));
+
+  fcOutsideVarsLoc(termLoc(root), out);
+}
+
+// walk the pair at 'L' (and everything reachable from it)
+void fcOutsideVarsLoc(Location L, Vector *out) {
+  if (fcMap[L >> 1]) {
+    return;
+  }
+  fcMap[L >> 1] = 1;
+
+  for (u32 n = 1; n <= 2; n++) {
+    Term p = get(L + n - 1);
+
+    while (termTag(p) == VAR) {
+      Location next = termLoc(p);
+      Term val = get(next);
+      if (termTag(val) == VAR) {
+        p = val;
+      } else
+        break;
+    }
+    Tag pTag = termTag(p);
+
+    if (pTag == VAR) {
+      // the terminal content lives in the cell the last VAR points at
+      Location target = termLoc(p);
+      Term content = get(target);
+      if (content == SUB) {
+        // the VAR points at a hole — outside the network
+        mutateVectConj(out, newI60(target));
+      } else if (hasLocation(content)) {
+        // the VAR points at a cell holding a pair — that pair is part of
+        // the network (reachable through this VAR) — descend into it
+        fcOutsideVarsLoc(termLoc(content), out);
+      } else {
+        // the VAR points at a leaf cell — outside the network
+        mutateVectConj(out, newI60(target));
+      }
+    } else if (hasLocation(p)) {
+      // a pair: walk it (the visited table guards against cycles)
+      fcOutsideVarsLoc(termLoc(p), out);
+    } else if (pTag == VAL) {
+      if (p == 0 || ((Value *)p)->type != TermType) {
+        // not a TermType box (a Vector/String/etc., or the zero value):
+        // no sub-network to walk
+      } else {
+        // a boxed term: walk its sub-network
+        TermVal *tv = (TermVal *)p;
+        fcOutsideVarsLoc(tv->trmLoc, out);
+      }
+    }
+    // a plain leaf: nothing to do
+  }
+}
+
+void fcOutsideLocs(Location L, Vector *out) {
+  // ensure the visited table is initialized for the walk
+  if (!fcMap) {
+    if (!buffSize)
+      BOOM("fcOutsideVars: called before hvmInit");
+    fcMapSize = buffSize >> 1;
+    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
+    if (!fcMap)
+      BOOM("fcOutsideVars: calloc");
+  }
+  memset(fcMap, 0, fcMapSize * sizeof(u32));
+  fcOutsideVarsLoc(L, out);
 }
 
 Term fastCopy(Term root) {
