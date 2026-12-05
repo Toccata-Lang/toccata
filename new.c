@@ -1335,6 +1335,19 @@ static Term fcDupCell(Location c) {
   return newTerm(VAR, 0, portLoc(2, d));
 }
 
+unsigned needsCopy(Term p) {
+  Vector *vect = &((TermVal *)p)->closures;
+  if (vect->count > 0) {
+    for (unsigned i = 0; i < vect->count; i++) {
+      Location L = getI60(vectGet(vect, i));
+      if (fcMap[L >> 1]) {
+	return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 // copy the pair at 'L'
 static void fcCopyLoc(Location L) {
   if (fcMap[L >> 1]) {
@@ -1411,7 +1424,7 @@ static void fcCopyLoc(Location L) {
       fcCopyLoc(pLoc);
       fcStore(Ln + n - 1, newTerm(pTag, termLab(p), fcMap[pLoc >> 1] - 1));
     } else if (pTag == VAL) {
-      if (p == 0 || ((Value *)p)->type != TermType) {
+      if (p == 0 || ((Value *)p)->type != TermType || !needsCopy(p)) {
         // not a TermType box (a Vector/String/etc., or the zero value):
         // share it (a live heap value needs a fresh ref for the copy)
         if (p != 0)
@@ -1509,6 +1522,10 @@ void fcOutsideVarsLoc(Location L, Vector *out) {
       Term content = get(target);
       if (content == SUB) {
         // the VAR points at a hole — outside the network
+	// TODO: when termLab is removed, this needs to be adjusted to:
+        // mutateVectConj(out, target);
+	// but that's not quite right either. Need a tag that won't cause
+	// dec_and_free attempt to free it.
         mutateVectConj(out, newI60(target));
       } else if (hasLocation(content)) {
         // the VAR points at a cell holding a pair — that pair is part of
@@ -1516,6 +1533,8 @@ void fcOutsideVarsLoc(Location L, Vector *out) {
         fcOutsideVarsLoc(termLoc(content), out);
       } else {
         // the VAR points at a leaf cell — outside the network
+	// TODO: when termLab is removed, this needs to be adjusted to:
+        // mutateVectConj(out, target);
         mutateVectConj(out, newI60(target));
       }
     } else if (hasLocation(p)) {
