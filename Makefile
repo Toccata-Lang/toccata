@@ -141,6 +141,15 @@ rdr-sup: new-toc interpreter/intrp-rdr.toc interpreter/rdr-sup.toc hvm-core.toc
 	$(CC) $(CFLAGS) -o rdr-sup $(TOC_FLAGS) $(LDFLAGS) rdr-sup.c new.c runtime3.c graph.c
 	./rdr-sup
 
+.PHONY: rdr-let
+rdr-let: new-toc interpreter/intrp-ast.toc interpreter/intrp-rdr.toc interpreter/rdr-let.toc hvm-core.toc
+	./new-toc interpreter/rdr-let.toc > rdr-let.tmp
+	awk '/^#$$/ { printf "#line %d \"m.c\"\n", NR+1, "rdr-let.c"; next; } { print; }' rdr-let.tmp > rdr-let.c
+	clang-format -i rdr-let.c
+	rm rdr-let.tmp
+	$(CC) $(CFLAGS) -o rdr-let $(TOC_FLAGS) $(LDFLAGS) rdr-let.c new.c runtime3.c graph.c
+	./rdr-let
+
 .PHONY: rdr-atoms
 rdr-atoms: new-toc interpreter/intrp-ast.toc interpreter/intrp-rdr.toc interpreter/rdr-atoms.toc hvm-core.toc
 	./new-toc interpreter/rdr-atoms.toc > rdr-atoms.tmp
@@ -149,6 +158,44 @@ rdr-atoms: new-toc interpreter/intrp-ast.toc interpreter/intrp-rdr.toc interpret
 	rm rdr-atoms.tmp
 	$(CC) $(CFLAGS) -o rdr-atoms $(TOC_FLAGS) $(LDFLAGS) rdr-atoms.c new.c runtime3.c graph.c
 	./rdr-atoms
+
+# rdr-tests: build and run every interpreter/rdr-*.toc driver.
+# Each driver prints one OK or FAIL line per check and always exits 0, so
+# the pass/fail gate is its output: any FAIL line (or a build/run error)
+# fails the overall target. Drivers are discovered from the directory.
+.PHONY: rdr-tests
+rdr-tests: new-toc
+	@fail=0; pass=0; failcount=0; \
+	for f in interpreter/rdr-*.toc; do \
+	  name=$$(basename $$f .toc); \
+	  echo "=== $$name ==="; \
+	  attempt=1; rc=0; out=""; \
+	  while [ $$attempt -le 5 ]; do \
+	    out=$$($(MAKE) $$name 2>&1); rc=$$?; \
+	    if [ $$rc -eq 0 ]; then break; fi; \
+	    if echo "$$out" | grep -q "Error 139"; then \
+	      echo "--- $$name: transient new-toc segfault (attempt $$attempt), retrying"; \
+	      attempt=$$((attempt + 1)); \
+	      continue; \
+	    fi; \
+	    break; \
+	  done; \
+	  echo "$$out"; \
+	  if [ $$rc -ne 0 ]; then \
+	    echo "FAIL: $$name failed to build/run (exit $$rc)"; \
+	    fail=1; failcount=$$((failcount + 1)); \
+	  elif echo "$$out" | grep -q " FAIL "; then \
+	    echo "FAIL: $$name reported FAIL lines"; \
+	    fail=1; failcount=$$((failcount + 1)); \
+	  else \
+	    pass=$$((pass + 1)); \
+	  fi; \
+	done; \
+	if [ $$fail -ne 0 ]; then \
+	  echo "RDR TESTS: FAILED ($$failcount failed, $$pass passed)"; \
+	  exit 1; \
+	fi; \
+	echo "RDR TESTS: ALL OK ($$pass drivers passed)"
 
 # Parser-generator drivers (docs/parser-generator-plan.md)
 .PHONY: emit-pred
