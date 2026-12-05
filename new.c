@@ -1008,10 +1008,13 @@ void eraseLazy(Term laz) {
     Tag t1 = termTag(origDup1);
     Tag t2 = termTag(origDup2);
 
-    if (termTag(origDup1) == LAZ) {
+    if (t1 == ERA && t2 == ERA) {
+      freePair(termLoc(negLaz));
+      interact(ERA, posLaz);
+    } else if (t1 == LAZ) {
       freeLoc(portLoc(2, negLaz));
       move(portLoc(1, negLaz), posLaz);
-    } else if (termTag(origDup2) == LAZ) {
+    } else if (t2 == LAZ) {
       freeLoc(portLoc(1, negLaz));
       move(portLoc(2, negLaz), posLaz);
     }
@@ -1131,7 +1134,6 @@ void negSup(Term neg, Term sup) {
 
 Term fastCopy(Term root);
 void dupLam(Term dup, Term lam) {
-  // TODO: Can I use fastCopy to do this?
   if (get(portLoc(1, dup)) == ERA) {
     take(portLoc(1, dup));
     move(portLoc(2, dup), lam);
