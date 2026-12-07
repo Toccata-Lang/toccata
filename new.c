@@ -1065,6 +1065,7 @@ Term getVar(Term var) {
     return var;
 }
 
+Term fastCopy(Term root);
 // distribute a negative through a SUP
 void negSup(Term neg, Term sup) {
   Term tm1 = take(portLoc(1, sup));
@@ -1099,7 +1100,6 @@ void negSup(Term neg, Term sup) {
   }
 }
 
-Term fastCopy(Term root);
 void dupLam(Term dup, Term lam) {
   if (get(portLoc(1, dup)) == ERA) {
     take(portLoc(1, dup));
@@ -1320,7 +1320,7 @@ static void fcStore(Location loc, Term term) {
 // of 'd'.
 static Term fcDupCell(Location c) {
   // TODO: make this a lazy DUP
-  BOOM("fcDupSell");
+  BOOM("fcDupCell");
   Term d = makePair(DUP, newDupLabel(), SUB, SUB);
   Term cur = swap(c, newTerm(VAR, 0, portLoc(1, d)));
   // the cell was a hole: plant a deferred redex so the value that
@@ -1362,8 +1362,8 @@ static void fcCopyLoc(Location L) {
   fcMap[L >> 1] = Ln + 1;
 
   for (u32 n = 1; n <= 2; n++) {
-    Term p = get(L + n - 1);
-    Location pLoc = L + n -1;   // where the VAR term 'p' is stored
+    Location pLoc = L + n - 1;   // where the VAR term 'p' is stored
+    Term p = get(pLoc);
 
     while(termTag(p) == VAR) {
       Location next = termLoc(p);
@@ -1383,6 +1383,9 @@ static void fcCopyLoc(Location L) {
 	Term val = get(pLoc);
 	// inside the copied network: remap to the copy's cell
         fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (pLoc & 1)));
+
+	// if this is a lazy DUP, both ports of the DUP node need to point to the
+	// LAZ node
 	if (termTag(val) == LAZ &&
 	    termTag(get(portLoc(1, val))) == DUP) {
 	  Term newLaz = get((m - 1) + ((pLoc & 1) ? 0 : 1));
@@ -1570,16 +1573,19 @@ void fcOutsideLocs(Location L, Vector *out) {
 
 Term fastCopy(Term root) {
   // follow VAR chains at the root (read-only)
-  while (termTag(root) == VAR)
-    root = get(termLoc(root));
+  Term rootVal = root;
+  while (termTag(rootVal) == VAR) {
+    root = rootVal;
+    rootVal = get(termLoc(rootVal));
+  }
 
-  Tag rootTag = termTag(root);
+  Tag rootTag = termTag(rootVal);
 
   // a leaf root is shared, not copied
-  if (!hasLocation(root)) {
+  if (!hasLocation(rootVal)) {
     if (rootTag == VAL)
-      incRef(root, 1);
-    return root;
+      incRef(rootVal, 1);
+    return rootVal;
   }
 
   // (re)build the mapping table for this call
@@ -1594,9 +1600,13 @@ Term fastCopy(Term root) {
   memset(fcMap, 0, fcMapSize * sizeof(u32));
   boxMemoCount = 0;
 
-  Location rootLoc = termLoc(root);
+  Location rootLoc = termLoc(rootVal);
   fcCopyLoc(rootLoc);
-  return newTerm(rootTag, termLab(root), fcMap[rootLoc >> 1] - 1);
+  if (termTag(root) == VAR) {
+    return newTerm(VAR, 0, fcMap[termLoc(root) >> 1] - 1);
+  } else {
+    return newTerm(termTag(rootVal), termLab(rootVal), fcMap[rootLoc >> 1] - 1);
+  }
 }
 
 void appVal(Term app, Term val) {
