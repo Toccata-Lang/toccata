@@ -1482,96 +1482,77 @@ static void fcCopyLoc(Location L) {
 // The recorded location is appended to 'out' once per VAR chain that points
 // at it (no deduping).  'out' is the caller's mutable Vector; the locations
 // are stored as Locations cast to Value *.
-void fcOutsideVarsLoc(Location L, Vector *out);
-void fcOutsideVars(Term root, Vector *out) {
-  // follow VAR chains at the root (read-only)
-  while (termTag(root) == VAR)
-    root = get(termLoc(root));
-
-  // a leaf root has no subnetwork to walk
-  if (!hasLocation(root)) return;
-
-  // (re)build the visited table for this call
-  if (!fcMap) {
-    if (!buffSize)
-      BOOM("fcOutsideVars: called before hvmInit");
-    fcMapSize = buffSize >> 1;
-    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
-    if (!fcMap)
-      BOOM("fcOutsideVars: calloc");
-  }
-  memset(fcMap, 0, fcMapSize * sizeof(u32));
-
-  fcOutsideVarsLoc(termLoc(root), out);
-}
 
 // walk the pair at 'L' (and everything reachable from it)
+void fcOutsideVarsLoc(Location L, Vector *out);
+void fcOutsidePort(Location L, u32 port, Vector *out) {
+  Term p = get(L + port);
+
+  while (termTag(p) == VAR) {
+    Location next = termLoc(p);
+    Term val = get(next);
+    if (termTag(val) == VAR) {
+      p = val;
+    } else
+      break;
+  }
+  Tag pTag = termTag(p);
+
+  if (pTag == VAR) {
+    // the terminal content lives in the cell the last VAR points at
+    Location target = termLoc(p);
+    Term content = get(target);
+    if (content == SUB) {
+      // the VAR points at a hole — outside the network
+      // TODO: when termLab is removed, this needs to be adjusted to:
+      // mutateVectConj(out, target);
+      // but that's not quite right either. Need a tag that won't cause
+      // dec_and_free attempt to free it.
+      mutateVectConj(out, newI60(target));
+    } else if (hasLocation(content)) {
+      // the VAR points at a cell holding a pair — that pair is part of
+      // the network (reachable through this VAR) — descend into it
+      fcOutsideVarsLoc(termLoc(content), out);
+    } else {
+      // the VAR points at a leaf cell — outside the network
+      // TODO: when termLab is removed, this needs to be adjusted to:
+      // mutateVectConj(out, target);
+      mutateVectConj(out, newI60(target));
+    }
+  } else if (hasLocation(p)) {
+    // a pair: walk it (the visited table guards against cycles)
+    fcOutsideVarsLoc(termLoc(p), out);
+  } else if (pTag == VAL) {
+    if (p == 0 || ((Value *)p)->type != TermType) {
+      // not a TermType box (a Vector/String/etc., or the zero value):
+      // no sub-network to walk
+    } else {
+      // a boxed term: walk its sub-network
+      TermVal *tv = (TermVal *)p;
+      fcOutsideVarsLoc(tv->trmLoc, out);
+    }
+  }
+}
+
 void fcOutsideVarsLoc(Location L, Vector *out) {
   if (fcMap[L >> 1]) {
     return;
   }
   fcMap[L >> 1] = 1;
 
-  for (u32 n = 1; n <= 2; n++) {
-    Term p = get(L + n - 1);
-
-    while (termTag(p) == VAR) {
-      Location next = termLoc(p);
-      Term val = get(next);
-      if (termTag(val) == VAR) {
-        p = val;
-      } else
-        break;
-    }
-    Tag pTag = termTag(p);
-
-    if (pTag == VAR) {
-      // the terminal content lives in the cell the last VAR points at
-      Location target = termLoc(p);
-      Term content = get(target);
-      if (content == SUB) {
-        // the VAR points at a hole — outside the network
-	// TODO: when termLab is removed, this needs to be adjusted to:
-        // mutateVectConj(out, target);
-	// but that's not quite right either. Need a tag that won't cause
-	// dec_and_free attempt to free it.
-        mutateVectConj(out, newI60(target));
-      } else if (hasLocation(content)) {
-        // the VAR points at a cell holding a pair — that pair is part of
-        // the network (reachable through this VAR) — descend into it
-        fcOutsideVarsLoc(termLoc(content), out);
-      } else {
-        // the VAR points at a leaf cell — outside the network
-	// TODO: when termLab is removed, this needs to be adjusted to:
-        // mutateVectConj(out, target);
-        mutateVectConj(out, newI60(target));
-      }
-    } else if (hasLocation(p)) {
-      // a pair: walk it (the visited table guards against cycles)
-      fcOutsideVarsLoc(termLoc(p), out);
-    } else if (pTag == VAL) {
-      if (p == 0 || ((Value *)p)->type != TermType) {
-        // not a TermType box (a Vector/String/etc., or the zero value):
-        // no sub-network to walk
-      } else {
-        // a boxed term: walk its sub-network
-        TermVal *tv = (TermVal *)p;
-        fcOutsideVarsLoc(tv->trmLoc, out);
-      }
-    }
-    // a plain leaf: nothing to do
-  }
+  fcOutsidePort(L, 0, out);
+  fcOutsidePort(L, 1, out);
 }
 
 void fcOutsideLocs(Location L, Vector *out) {
   // ensure the visited table is initialized for the walk
   if (!fcMap) {
     if (!buffSize)
-      BOOM("fcOutsideVars: called before hvmInit");
+      BOOM("fcOutsideLocs: called before hvmInit");
     fcMapSize = buffSize >> 1;
     fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
     if (!fcMap)
-      BOOM("fcOutsideVars: calloc");
+      BOOM("fcOutsideLocs: calloc");
   }
   memset(fcMap, 0, fcMapSize * sizeof(u32));
   fcOutsideVarsLoc(L, out);
