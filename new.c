@@ -1471,7 +1471,8 @@ static void fcCopyLoc(Location L) {
 // the network points at but which is outside the network (not reachable
 // from 'root').  The walk mirrors fcCopyLoc: it descends through pairs and
 // TermType boxes and follows VAR chains at every port, marking pairs visited
-// in the per-thread fcMap table (cleared on entry).
+// in the visited HAMT (created and owned by fcOutsideLocs, threaded through
+// the walk as a parameter).
 //
 // A VAR chain's target cell — the cell the last VAR in the chain points at
 // — is classified by the term stored there:
@@ -1502,17 +1503,19 @@ static Value *fcVisitedAdd(Value *root, Term key, Term val) {
   return mutateAssoc(root, (Value *)key, (Value *)val, integerSha1(key), 0);
 }
 
-static int fcVisitedHas(Value *root, Term key) {
+// Returns the value mapped to 'key', or 0 if absent.  Stored values are
+// always I60 terms (refcount-free), so the found value can be handed back
+// as-is; 0 is never a stored value (newI60 of anything carries the I60 tag).
+static Term fcVisitedGet(Value *root, Term key) {
   // mapGet consumes one ref each on node, key and def; the node ref is
   // replaced by the incRef above, I60 keys and the static notFound sentinel
   // make their decs no-ops
   Value *found = mapGet((FnArity *)0, (Value *)incRef((Term)root, 1),
 		    (Value *)key, notFoundPtr, integerSha1(key), 0);
-  if (found != notFoundPtr) {
-    dec_and_free((Term)found, 1);
-    return 1;
+  if (found == notFoundPtr) {
+    return 0;
   }
-  return 0;
+  return (Term)found;
 }
 
 // walk the pair at 'L' (and everything reachable from it), threading the
@@ -1570,7 +1573,7 @@ static Value *fcOutsidePort(Location L, u32 port, Vector *out, Value *root) {
 
 static Value *fcOutsideVarsLoc(Location L, Vector *out, Value *root) {
   Term key = newI60(L);
-  if (fcVisitedHas(root, key)) {
+  if (fcVisitedGet(root, key) != 0) {
     return root;
   }
   root = fcVisitedAdd(root, key, key);
@@ -1583,9 +1586,9 @@ static Value *fcOutsideVarsLoc(Location L, Vector *out, Value *root) {
 void fcOutsideLocs(Location L, Vector *out) {
   // start from a fresh empty map; free it when the walk is done (the
   // static emptyBMI takes the copy path in fcVisitedAdd, never mutated)
-  Value *root = (Value *)&emptyBMI;
-  root = fcOutsideVarsLoc(L, out, root);
-  dec_and_free((Term)root, 1);
+  Value *visited = (Value *)&emptyBMI;
+  visited = fcOutsideVarsLoc(L, out, visited);
+  dec_and_free((Term)visited, 1);
 }
 
 Term fastCopy(Term root) {
@@ -1626,6 +1629,152 @@ Term fastCopy(Term root) {
   }
 }
 
+// The VAR case of 'copy' reached a terminal cell that is NOT in the
+// visited set: the location is one the original network closes over from
+// outside the copied network.  The copy must not share the cell (original
+// and copy would consume it together) and must not deep-copy the content
+// either (that is the fastCopy mistake).  Instead, claim the cell with a
+// fresh lazy DUP so every consumer -- the original's chain and each copy's
+// port -- gets its own share through the link's two ports (see
+// docs/copy-suspend.md).
+//
+// 'val' is the terminal content (a pair header, e.g. LAM).  The link is a
+// self-referencing LAZ/DUP (makeLazyDup), so forceLazy's existing lazy-DUP
+// branch handles it with no new forcing code: the value is reduced once and
+// each consumer receives a shallow copy of it.
+//
+// Race caveat: makeLazyDup wraps 'val' before the claim swap, so this
+// assumes the terminal cell is stable between the chain walk's read and the
+// claim (the copy path runs synchronously inside an interaction).  The
+// displaced term is checked against 'val'; the claim fails loudly if they
+// differ.
+static Term copyDupCell(Location tLoc, Term val) {
+  Term d = makeLazyDup(newDupLabel(), val);
+  Term displaced = swap(tLoc, newTerm(VAR, 0, portLoc(1, d)));
+  if (displaced != val)
+    BOOM("copyDupCell: terminal cell changed under claim");
+  // The copy's port gets port 2; the original's chain now resolves
+  // through port 1 of the link.
+  return newTerm(VAR, 0, portLoc(2, d));
+}
+
+Term copy(Term src, Value **visited) {
+  if (src ==  SUB)
+    return src;
+
+  switch(termTag(src)) {
+  case NUL:
+  case ERA:
+  case REF:
+  case I60:
+  case F60:
+    return src;
+
+  default:
+    break;
+  }
+
+  Location L = termLoc(src);
+  Term key = newI60(L);
+  Term mapped = fcVisitedGet(*visited, key);
+  if (mapped != 0) {
+    // already copied: point at the copy's base
+    return newTerm(termTag(src), termLab(src), getI60(mapped));
+  }
+
+  switch(termTag(src)) {
+  case LAM: {
+    // claim-then-recurse: record the mapping BEFORE the ports are copied,
+    // so cyclic bodies terminate and each pair is copied exactly once
+    Location newBase = allocPair();
+    *visited = fcVisitedAdd(*visited, key, newI60(newBase));
+    *visited = fcVisitedAdd(*visited, newI60(L + 1), newI60(newBase + 1));
+
+    // fill the two ports.  Holes (SUB) and plain leaves are shared as-is;
+    // everything else (pairs, VAR chains, VAL boxes) is copied recursively
+    // — which blows up in the default branch for any tag not handled yet
+    fcStore(newBase, copy(get(L), visited));
+    fcStore(newBase + 1, copy(get(L + 1), visited));
+    return newTerm(LAM, termLab(src), newBase);
+  }
+    break;
+
+  case VAR: {
+    // Follow the indirection chain to the terminal cell -- the cell the
+    // last VAR points at -- and its content.  VAR chains are acyclic: a
+    // live network has no indirection loops.
+    Location tLoc = termLoc(src);
+    Term val = get(tLoc);
+    while (termTag(val) == VAR) {
+      tLoc = termLoc(val);
+      val = get(tLoc);
+    }
+
+    Term hit = fcVisitedGet(*visited, newI60(tLoc));
+    if (hit != 0)
+      return newTerm(VAR, 0, getI60(hit));
+
+    // A bare hole: the VAR points at a cell that is not filled yet.
+    // DUPing through a deferred redex is not implemented.
+    if (val == SUB)
+      // TODO: insert a deferred DUP
+      BOOM("copy: VAR points at a hole -- deferred-redex DUP not implemented");
+
+    // Leaves (numbers, NUL/ERA/REF) are immutable values: share as-is.
+    // A VAL box is not a leaf: its needsCopy/boxMemo re-wiring is pending
+    // (docs/copy-suspend.md Q7), so refuse it honestly.
+    if (!hasLocation(val)) {
+      if (termTag(val) == VAL) {
+	if (((Value *)val)->type == TermType)
+	  // this is only for TermVals
+	  BOOM("copy: VAR closes over a VAL box -- needsCopy/boxMemo not wired");
+	else
+	  incRef(val, 1);
+      }
+      return val;
+    }
+
+    // Otherwise the original closes over this location from outside the
+    // copied network: claim it with a fresh lazy DUP so the original and
+    // every copy get their own share through the link's two ports.
+    switch (termTag(val)) {
+    case LAM:
+      return copyDupCell(tLoc, val);
+
+    case LAZ:
+      BOOM("copy: VAR closes over a LAZ thunk -- suspend-at-LAZ not implemented (docs/copy-suspend.md)");
+      return NUL;
+
+    default: {
+      char msg[140];
+      sprintf(msg, "copy: VAR closes over a %s node -- DUP injection not implemented\n",
+	      tagStr(termTag(val)));
+      BOOM(msg);
+      return NUL;
+    }
+    }
+  }
+    break;
+
+  case VAL:
+  case SUB:
+  case APP:
+  case SUP:
+  case DUP:
+  case LAZ:
+  case OPX:
+  case OPY:
+  default: {
+    char msg[100];
+    sprintf(msg, "unhandled tag %s (0x%x) line: %d\n", tagStr(termTag(src)),
+	    termTag(src), __LINE__);
+    BOOM(msg);
+    return NUL;
+  }
+    break;
+  }
+}
+
 void appVal(Term app, Term val) {
   if (((Value *)val)->type != TermType) {
     char msg[200];
@@ -1641,7 +1790,13 @@ void appVal(Term app, Term val) {
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
-    Term newT = fastCopy(get(tv->trmLoc));
+    // subGraph("orig before", get(tv->trmLoc), 0);
+    Value *visited = (Value *)&emptyBMI;
+    Term newT = copy(get(tv->trmLoc), &visited);
+    dec_and_free((Term)visited, 1);
+
+    // subGraph("orig after", get(tv->trmLoc), 0);
+    // subGraph("copy", newT, 0);
     interact(app, newT);
   }
   dec_and_free(val, 1);
