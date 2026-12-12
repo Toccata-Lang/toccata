@@ -1075,6 +1075,29 @@ void negSup(Term neg, Term sup) {
   } else if (termTag(tm2) == NUL) {
     pushRedex(neg, tm1);
   } else {
+    /* no labels
+    make test14.toc pass with this
+    Lab supLab = termLab(sup);
+    Tag negTag = termTag(neg);
+    Lab negLab = termLab(neg);
+
+    Term arg = take(portLoc(1, neg));
+    Term newT = fastCopy(arg);
+
+    Location ret = portLoc(2, neg);
+
+    Term cn1 = makePair(negTag, negLab, arg, SUB);
+    Term cn2 = makePair(negTag, negLab, newT, SUB);
+    Term dp2 = makePair(SUP, supLab,
+			 newTerm(VAR, 0, portLoc(2, cn1)),
+			 newTerm(VAR, 0, portLoc(2, cn2)));
+
+    pushRedex(cn1, tm1);
+    pushRedex(cn2, tm2);
+    move(ret, dp2);
+    // */
+
+    //* original
     Lab supLab = termLab(sup);
     Tag negTag = termTag(neg);
     Lab negLab = termLab(neg);
@@ -1097,6 +1120,7 @@ void negSup(Term neg, Term sup) {
 			 newTerm(VAR, 0, portLoc(2, cn1)),
 			 newTerm(VAR, 0, portLoc(2, cn2)));
     move(ret, dp2);
+    // */
   }
 }
 
