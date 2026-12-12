@@ -1483,9 +1483,42 @@ static void fcCopyLoc(Location L) {
 // at it (no deduping).  'out' is the caller's mutable Vector; the locations
 // are stored as Locations cast to Value *.
 
-// walk the pair at 'L' (and everything reachable from it)
-void fcOutsideVarsLoc(Location L, Vector *out);
-void fcOutsidePort(Location L, u32 port, Vector *out) {
+// The visited set for the fcOutside* walk: a scratch HAMT (runtime3's
+// hash-map) keyed by the pair's Location boxed as I60, with the key stored
+// as its own value (set semantics).  I60 terms are refcount-free, so the
+// HAMT's refcounting is a no-op for our keys and values and only the node
+// refs need balancing (the root holds one ref at all times).  The root is
+// owned by fcOutsideLocs, which creates it (from the static emptyBMI) and
+// frees it when the walk ends; the walk functions thread it through as a
+// parameter because fcVisitedAdd may replace it with a freshly allocated
+// node.  Unlike the old full-heap fcMap array, this is rebuilt per
+// fcOutsideLocs call and freed afterwards (nodes go back to the per-thread
+// recycling pools).
+
+static Value *fcVisitedAdd(Value *root, Term key, Term val) {
+  // mutateAssoc consumes one ref on 'root' and returns the (possibly new)
+  // root holding one ref; integerSha1 is the same hasher getHashVal uses
+  // for I60 keys, so internal hash recomputation stays consistent
+  return mutateAssoc(root, (Value *)key, (Value *)val, integerSha1(key), 0);
+}
+
+static int fcVisitedHas(Value *root, Term key) {
+  // mapGet consumes one ref each on node, key and def; the node ref is
+  // replaced by the incRef above, I60 keys and the static notFound sentinel
+  // make their decs no-ops
+  Value *found = mapGet((FnArity *)0, (Value *)incRef((Term)root, 1),
+		    (Value *)key, notFoundPtr, integerSha1(key), 0);
+  if (found != notFoundPtr) {
+    dec_and_free((Term)found, 1);
+    return 1;
+  }
+  return 0;
+}
+
+// walk the pair at 'L' (and everything reachable from it), threading the
+// visited map's root through and returning the (possibly replaced) root
+static Value *fcOutsideVarsLoc(Location L, Vector *out, Value *root);
+static Value *fcOutsidePort(Location L, u32 port, Vector *out, Value *root) {
   Term p = get(L + port);
 
   while (termTag(p) == VAR) {
@@ -1512,7 +1545,7 @@ void fcOutsidePort(Location L, u32 port, Vector *out) {
     } else if (hasLocation(content)) {
       // the VAR points at a cell holding a pair — that pair is part of
       // the network (reachable through this VAR) — descend into it
-      fcOutsideVarsLoc(termLoc(content), out);
+      return fcOutsideVarsLoc(termLoc(content), out, root);
     } else {
       // the VAR points at a leaf cell — outside the network
       // TODO: when termLab is removed, this needs to be adjusted to:
@@ -1521,7 +1554,7 @@ void fcOutsidePort(Location L, u32 port, Vector *out) {
     }
   } else if (hasLocation(p)) {
     // a pair: walk it (the visited table guards against cycles)
-    fcOutsideVarsLoc(termLoc(p), out);
+    return fcOutsideVarsLoc(termLoc(p), out, root);
   } else if (pTag == VAL) {
     if (p == 0 || ((Value *)p)->type != TermType) {
       // not a TermType box (a Vector/String/etc., or the zero value):
@@ -1529,33 +1562,30 @@ void fcOutsidePort(Location L, u32 port, Vector *out) {
     } else {
       // a boxed term: walk its sub-network
       TermVal *tv = (TermVal *)p;
-      fcOutsideVarsLoc(tv->trmLoc, out);
+      return fcOutsideVarsLoc(tv->trmLoc, out, root);
     }
   }
+  return root;
 }
 
-void fcOutsideVarsLoc(Location L, Vector *out) {
-  if (fcMap[L >> 1]) {
-    return;
+static Value *fcOutsideVarsLoc(Location L, Vector *out, Value *root) {
+  Term key = newI60(L);
+  if (fcVisitedHas(root, key)) {
+    return root;
   }
-  fcMap[L >> 1] = 1;
+  root = fcVisitedAdd(root, key, key);
 
-  fcOutsidePort(L, 0, out);
-  fcOutsidePort(L, 1, out);
+  root = fcOutsidePort(L, 0, out, root);
+  root = fcOutsidePort(L, 1, out, root);
+  return root;
 }
 
 void fcOutsideLocs(Location L, Vector *out) {
-  // ensure the visited table is initialized for the walk
-  if (!fcMap) {
-    if (!buffSize)
-      BOOM("fcOutsideLocs: called before hvmInit");
-    fcMapSize = buffSize >> 1;
-    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
-    if (!fcMap)
-      BOOM("fcOutsideLocs: calloc");
-  }
-  memset(fcMap, 0, fcMapSize * sizeof(u32));
-  fcOutsideVarsLoc(L, out);
+  // start from a fresh empty map; free it when the walk is done (the
+  // static emptyBMI takes the copy path in fcVisitedAdd, never mutated)
+  Value *root = (Value *)&emptyBMI;
+  root = fcOutsideVarsLoc(L, out, root);
+  dec_and_free((Term)root, 1);
 }
 
 Term fastCopy(Term root) {
