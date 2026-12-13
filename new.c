@@ -388,8 +388,9 @@ void forceLazy(Term z) {
     if (termTag(pos) == VAR) {
       Location posLoc = termLoc(pos);
       Term lz = swap(posLoc, makePair(SUB, 6, neg, pos));
-      if (termTag(lz) == LAZ)
-	forceLazy(lz);
+      if (termTag(lz) == LAZ) {
+        forceLazy(lz);
+      }
     } else
       pushRedex(neg, pos);
   } else {
@@ -1676,6 +1677,18 @@ Term copy(Location cell, Value **visited) {
   case F60:
     return src;
 
+  case VAL:
+    // A VAL box is not a pair header -- there is no location to register,
+    // so it must be handled before the visited lookup (termLoc would BOOM).
+    // A TermType box needs the needsCopy/boxMemo re-wiring (Q7, docs/
+    // copy-suspend.md); anything else is a plain value: share with a fresh
+    // reference (fastCopy-invariants section 3).
+    if (((Value *)src)->type == TermType)
+      BOOM("copy: VAL TermType box -- needsCopy/boxMemo not wired (Q7)");
+    else if (src != 0)
+      incRef(src, 1);
+    return src;
+
   default:
     break;
   }
@@ -1702,6 +1715,29 @@ Term copy(Location cell, Value **visited) {
     fcStore(newBase, copy(L, visited));
     fcStore(newBase + 1, copy(L + 1, visited));
     return newTerm(LAM, termLab(src), newBase);
+  }
+    break;
+
+  case APP:
+  case DUP:
+  case LAZ:
+  case OPX:
+  case OPY:
+  case SUP: {
+    // Same claim-then-recurse as LAM, for the pair shapes that occur
+    // inside a captured thunk's sub-network (the argsNet APP spine, the
+    // self-referencing lazy-DUP loop), other pairs inside the copied
+    // network (SUP, OPX/OPY), and thunks reached directly.
+    // Registering before recursing is what makes cycles terminate: a
+    // lazy-DUP's ports hold the LAZ header itself, so re-entering through
+    // them hits the map and returns a header pointing at the copy -- the
+    // self-reference is restored with no special case.
+    Location newBase = allocPair();
+    *visited = fcVisitedAdd(*visited, key, newI60(newBase));
+    *visited = fcVisitedAdd(*visited, newI60(L + 1), newI60(newBase + 1));
+    fcStore(newBase, copy(L, visited));
+    fcStore(newBase + 1, copy(L + 1, visited));
+    return newTerm(termTag(src), termLab(src), newBase);
   }
     break;
 
@@ -1772,9 +1808,59 @@ Term copy(Location cell, Value **visited) {
     case LAM:
       return copyDupCell(tLoc, val);
 
-    case LAZ:
-      BOOM("copy: VAR closes over a LAZ thunk -- suspend-at-LAZ not implemented (docs/copy-suspend.md)");
-      return NUL;
+    case LAZ: {
+      // Lazy copy: the terminal is an unforced thunk.  Do NOT force it and
+      // do NOT share it through a lazy DUP -- give the copy its own
+      // structural copy of the thunk pair (the original network stays
+      // untouched, per fastCopy-invariants section 1).  Forcing the copy's
+      // thunk reduces the copied body in the copy's own world.
+      //
+      // NOTE: this is NOT the preferred approach.  Each world reduces its
+      // own copy of the body, so N copies mean N reductions.  We will come
+      // back and make it reduce the body once no matter how many copies
+      // exist (the suspend-at-lazy-DUP design in docs/copy-suspend.md is
+      // the starting point for that).
+      //
+      // Landing cell: the consumer's VAR chain terminates at tLoc, which
+      // in the spine shape IS the self-reference slot -- the negative port
+      // cell of the APP/OP spine whose content is this LAZ header.  Forcing
+      // takes the header out of that cell, which is why appLam's move into
+      // the APP's p2 slot finds a hole rather than the header.  So the
+      // copy's landing cell must be the copy's spine p2 slot -- the cell
+      // registered for tLoc while the spine was copied -- not a fresh cell.
+      // Shapes that do not register tLoc fall back to a fresh landing cell
+      // holding a fresh header.
+      Location P = termLoc(val);
+      Term hitP = fcVisitedGet(*visited, newI60(P));
+      if (hitP != 0) {
+        // the thunk pair was already copied earlier in this walk (e.g.
+        // through a lazy-DUP self-reference port): share that copy
+        Term land = fcVisitedGet(*visited, newI60(tLoc));
+        if (land != 0)
+          return newTerm(VAR, 0, getI60(land));
+        Location R = allocPair();
+        fcStore(R, newTerm(LAZ, termLab(val), getI60(hitP)));
+        *visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
+        return newTerm(VAR, 0, R);
+      }
+      Location B = allocPair();
+      // claim-then-recurse (as in the LAM case): register before copying
+      // the ports so the self-reference (the spine's p2 holding this LAZ
+      // header) remaps into the copy and the cycle terminates
+      *visited = fcVisitedAdd(*visited, newI60(P), newI60(B));
+      *visited = fcVisitedAdd(*visited, newI60(P + 1), newI60(B + 1));
+      fcStore(B, copy(P, visited));
+      fcStore(B + 1, copy(P + 1, visited));
+      // the spine copy registered the copy's landing slot for tLoc
+      Term land = fcVisitedGet(*visited, newI60(tLoc));
+      if (land != 0)
+        return newTerm(VAR, 0, getI60(land));
+      // non-spine shape: fresh landing cell holding a fresh header
+      Location R = allocPair();
+      fcStore(R, newTerm(LAZ, termLab(val), B));
+      *visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
+      return newTerm(VAR, 0, R);
+    }
 
     default: {
       char msg[140];
@@ -1787,14 +1873,7 @@ Term copy(Location cell, Value **visited) {
   }
     break;
 
-  case VAL:
   case SUB:
-  case APP:
-  case SUP:
-  case DUP:
-  case LAZ:
-  case OPX:
-  case OPY:
   default: {
     char msg[100];
     sprintf(msg, "unhandled tag %s (0x%x) line: %d\n", tagStr(termTag(src)),
@@ -1824,6 +1903,7 @@ void appVal(Term app, Term val) {
     // subGraph("orig before", get(tv->trmLoc), 0);
     Value *visited = (Value *)&emptyBMI;
     Term newT = copy(tv->trmLoc, &visited);
+    // Term newT = fastCopy(get(tv->trmLoc));
     dec_and_free((Term)visited, 1);
 
     // subGraph("orig after", get(tv->trmLoc), 0);
