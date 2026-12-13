@@ -1658,7 +1658,13 @@ static Term copyDupCell(Location tLoc, Term val) {
   return newTerm(VAR, 0, portLoc(2, d));
 }
 
-Term copy(Term src, Value **visited) {
+// 'cell' is the cell the source term is read from (an original port cell, or
+// the box's trmLoc); 'copy' takes the term from it as its first step.  The
+// bare-hole branch uses 'cell' directly: it rewires the chain's last hop
+// through the new DUP's port 1, the same claim fcDupCell performs on 'c'.
+Term copy(Location cell, Value **visited) {
+  Term src = get(cell);
+
   if (src ==  SUB)
     return src;
 
@@ -1693,8 +1699,8 @@ Term copy(Term src, Value **visited) {
     // fill the two ports.  Holes (SUB) and plain leaves are shared as-is;
     // everything else (pairs, VAR chains, VAL boxes) is copied recursively
     // — which blows up in the default branch for any tag not handled yet
-    fcStore(newBase, copy(get(L), visited));
-    fcStore(newBase + 1, copy(get(L + 1), visited));
+    fcStore(newBase, copy(L, visited));
+    fcStore(newBase + 1, copy(L + 1, visited));
     return newTerm(LAM, termLab(src), newBase);
   }
     break;
@@ -1703,9 +1709,14 @@ Term copy(Term src, Value **visited) {
     // Follow the indirection chain to the terminal cell -- the cell the
     // last VAR points at -- and its content.  VAR chains are acyclic: a
     // live network has no indirection loops.
+    // 'cell' is reassigned on each hop: by the end it is the cell holding
+    // the chain's last VAR -- the cell that gets rewired through a fresh DUP
+    // when the terminal needs claiming.  It starts at the cell the VAR was
+    // read from.
     Location tLoc = termLoc(src);
     Term val = get(tLoc);
     while (termTag(val) == VAR) {
+      cell = tLoc;
       tLoc = termLoc(val);
       val = get(tLoc);
     }
@@ -1714,11 +1725,31 @@ Term copy(Term src, Value **visited) {
     if (hit != 0)
       return newTerm(VAR, 0, getI60(hit));
 
-    // A bare hole: the VAR points at a cell that is not filled yet.
-    // DUPing through a deferred redex is not implemented.
-    if (val == SUB)
-      // TODO: insert a deferred DUP
-      BOOM("copy: VAR points at a hole -- deferred-redex DUP not implemented");
+    // A bare hole: the value is not there yet.  Same claim as fcDupCell's
+    // bare-SUB path: rewire the chain's last hop through port 1 of a fresh
+    // DUP (the original keeps resolving its own share through the link) and
+    // plant a deferred redex at the landing cell.  When the filler arrives,
+    // swap displaces the retry and queues (d, VAR->tLoc); negVar takes the
+    // value and hands it to the DUP, which fills both ports.  The copy's
+    // port gets port 2.
+    if (val == SUB) {
+      Term d = makePair(DUP, newDupLabel(), SUB, SUB);
+      Term cur = swap(cell, newTerm(VAR, 0, portLoc(1, d)));
+      if (termTag(cur) != VAR) {
+        char msg[120];
+        sprintf(msg, "copy: hole DUP claim found %s where the chain's last VAR was expected\n", tagStr(termTag(cur)));
+        BOOM(msg);
+      }
+      Term retry = makePair(SUB, 5, d, newTerm(VAR, 0, termLoc(cur)));
+      Term displaced = swap(termLoc(cur), retry);
+      if (displaced != SUB) {
+        // the hole was filled between the trace and the claim: hand the
+        // value to the DUP directly instead of leaving the retry behind
+        freePair(termLoc(retry));
+        interact(d, displaced);
+      }
+      return newTerm(VAR, 0, portLoc(2, d));
+    }
 
     // Leaves (numbers, NUL/ERA/REF) are immutable values: share as-is.
     // A VAL box is not a leaf: its needsCopy/boxMemo re-wiring is pending
@@ -1792,7 +1823,7 @@ void appVal(Term app, Term val) {
     // the whole network; the original stays in tv->trmLoc for the others
     // subGraph("orig before", get(tv->trmLoc), 0);
     Value *visited = (Value *)&emptyBMI;
-    Term newT = copy(get(tv->trmLoc), &visited);
+    Term newT = copy(tv->trmLoc, &visited);
     dec_and_free((Term)visited, 1);
 
     // subGraph("orig after", get(tv->trmLoc), 0);
