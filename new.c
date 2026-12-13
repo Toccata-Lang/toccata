@@ -1067,6 +1067,8 @@ Term getVar(Term var) {
 }
 
 Term fastCopy(Term root);
+Term copy(Location cell, Value **visited);
+
 // distribute a negative through a SUP
 void negSup(Term neg, Term sup) {
   Term tm1 = take(portLoc(1, sup));
@@ -1077,14 +1079,17 @@ void negSup(Term neg, Term sup) {
     pushRedex(neg, tm1);
   } else {
     /* no labels
-    make test14.toc pass with this
+    // make test14.toc pass with this
     Lab supLab = termLab(sup);
     Tag negTag = termTag(neg);
     Lab negLab = termLab(neg);
 
-    Term arg = take(portLoc(1, neg));
-    Term newT = fastCopy(arg);
+    Value *visited = (Value *)&emptyBMI;
+    Term newT = copy(portLoc(1, neg), &visited);
+    // Term newT = fastCopy(get(tv->trmLoc));
+    dec_and_free((Term)visited, 1);
 
+    Term arg = take(portLoc(1, neg));
     Location ret = portLoc(2, neg);
 
     Term cn1 = makePair(negTag, negLab, arg, SUB);
@@ -1659,8 +1664,6 @@ static Term copyDupCell(Location tLoc, Term val) {
   return newTerm(VAR, 0, portLoc(2, d));
 }
 
-Term copy(Location cell, Value **visited);
-
 // ---- Q7: TermVal box wiring for copy() (docs/copy-suspend.md) -----
 // fastCopy keeps needsCopy/boxMemo/fcMap for itself; the new copy folds
 // its box memo into the visited HAMT instead (no separate structure).
@@ -1714,8 +1717,10 @@ static Term copyTermValBox(TermVal *tv, Value **visited) {
   *visited = fcVisitedAdd(*visited, newI60(tv->trmLoc), incRef((Term)tv2, 1));
   // deep copy: copy() reads the root handle from the wrapper cell and
   // copies the sub-network; the sub-network's pairs register themselves,
-  // de-duping any other route into it
-  fcStore(tv2->trmLoc, copy(tv->trmLoc, visited));
+  // de-duping any other route into it.  swap (not fcStore) mirrors how
+  // wrapLam fills a fresh box wrapper; the old cell content is free-list
+  // or fresh-buffer junk, safe to discard.
+  swap(tv2->trmLoc, copy(tv->trmLoc, visited));
   return (Term)tv2;
 }
 
