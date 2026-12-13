@@ -1659,6 +1659,66 @@ static Term copyDupCell(Location tLoc, Term val) {
   return newTerm(VAR, 0, portLoc(2, d));
 }
 
+Term copy(Location cell, Value **visited);
+
+// ---- Q7: TermVal box wiring for copy() (docs/copy-suspend.md) -----
+// fastCopy keeps needsCopy/boxMemo/fcMap for itself; the new copy folds
+// its box memo into the visited HAMT instead (no separate structure).
+
+// fastCopy's needsCopy, re-wired to the visited HAMT: a box must be
+// deep-copied when any of its recorded closure targets lies inside the
+// current copy set.  (Every copied pair registers both of its cells, so
+// a closure Location can be looked up as-is.)
+static unsigned copyNeedsCopy(Term p, Value **visited) {
+  Vector *vect = &((TermVal *)p)->closures;
+  if (vect->count > 0) {
+    for (unsigned i = 0; i < vect->count; i++) {
+      Location L = getI60(vectGet(vect, i));
+      if (fcVisitedGet(*visited, newI60(L)) != 0)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+// The TermVal box case (fastCopy-invariants section 4): share the box
+// as-is unless it closes over something inside the copy set; then
+// deep-copy the sub-network and wrap it in one fresh box.  The fresh
+// box is memoized in the visited HAMT under its wrapper cell's location,
+// so every port referencing this box shares that one fresh wrapper (refs
+// == number-of-copy-ports).  The wrapper cell is private to the box (it
+// is never part of the copied network and no VAR points at it), so its
+// key cannot collide with a pair registration.  The fresh box's closures
+// stay empty (malloc_term): the memo entry intercepts every
+// re-encounter of the original box before copyNeedsCopy runs, and the
+// walk only ever reads original cells, so needsCopy is never consulted
+// on a copied box (Q7's closures-re-recording verify point).
+static Term copyTermValBox(TermVal *tv, Value **visited) {
+  if (!copyNeedsCopy((Term)tv, visited)) {
+    // not closing over the copy set: share, with a fresh ref per port
+    incRef((Term)tv, 1);
+    return (Term)tv;
+  }
+  // second encounter: fcVisitedGet returns the stored box with +1,
+  // which is this port's ref
+  Term found = fcVisitedGet(*visited, newI60(tv->trmLoc));
+  if (found != 0)
+    return found;
+  // first encounter: make the fresh box and register it BEFORE the
+  // descent, so a nested re-encounter during it (a sub-network capturing
+  // this same box) shares this box instead of making a second one over
+  // the same sub-network.  The HAMT takes ownership of the incRef'd box
+  // and releases it when the map is freed.
+  TermVal *tv2 = malloc_term();   // refs = 1 = the first port's ref
+  tv2->trmLoc = allocPair();      // fresh wrapper cell, as wrapLam builds it
+  *visited = fcVisitedAdd(*visited, newI60(tv->trmLoc), incRef((Term)tv2, 1));
+  // deep copy: copy() reads the root handle from the wrapper cell and
+  // copies the sub-network; the sub-network's pairs register themselves,
+  // de-duping any other route into it
+  fcStore(tv2->trmLoc, copy(tv->trmLoc, visited));
+  return (Term)tv2;
+}
+
 // 'cell' is the cell the source term is read from (an original port cell, or
 // the box's trmLoc); 'copy' takes the term from it as its first step.  The
 // bare-hole branch uses 'cell' directly: it rewires the chain's last hop
@@ -1680,11 +1740,11 @@ Term copy(Location cell, Value **visited) {
   case VAL:
     // A VAL box is not a pair header -- there is no location to register,
     // so it must be handled before the visited lookup (termLoc would BOOM).
-    // A TermType box needs the needsCopy/boxMemo re-wiring (Q7, docs/
-    // copy-suspend.md); anything else is a plain value: share with a fresh
-    // reference (fastCopy-invariants section 3).
+    // A TermType box goes through the Q7 wiring (share unless it closes
+    // over the copy set); anything else is a plain value: share with a
+    // fresh reference (fastCopy-invariants section 3).
     if (((Value *)src)->type == TermType)
-      BOOM("copy: VAL TermType box -- needsCopy/boxMemo not wired (Q7)");
+      return copyTermValBox((TermVal *)src, visited);
     else if (src != 0)
       incRef(src, 1);
     return src;
@@ -1788,13 +1848,13 @@ Term copy(Location cell, Value **visited) {
     }
 
     // Leaves (numbers, NUL/ERA/REF) are immutable values: share as-is.
-    // A VAL box is not a leaf: its needsCopy/boxMemo re-wiring is pending
-    // (docs/copy-suspend.md Q7), so refuse it honestly.
+    // A TermVal box is not a leaf: it goes through the Q7 wiring (share
+    // unless it closes over the copy set, then deep-copy with a fresh box).
     if (!hasLocation(val)) {
       if (termTag(val) == VAL) {
 	if (((Value *)val)->type == TermType)
-	  // this is only for TermVals
-	  BOOM("copy: VAR closes over a VAL box -- needsCopy/boxMemo not wired");
+	  // a captured multi-ref closure
+	  return copyTermValBox((TermVal *)val, visited);
 	else
 	  incRef(val, 1);
       }
