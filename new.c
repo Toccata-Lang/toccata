@@ -1905,8 +1905,6 @@ Term copy(Location cell, Value **visited) {
 	  // claim-then-recurse (as in the LAM case): register before copying
 	  // the ports so the self-reference (the spine's p2 holding this LAZ
 	  // header) remaps into the copy and the cycle terminates
-	  *visited = fcVisitedAdd(*visited, newI60(P), newI60(B));
-	  *visited = fcVisitedAdd(*visited, newI60(P + 1), newI60(B + 1));
 	  Term laz = makePair(LAZ, 0, newDup,
 			      swap(cell, newTerm(VAR, 0, B)));
 	  fcStore(B, laz);
