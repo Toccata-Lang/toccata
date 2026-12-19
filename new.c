@@ -1750,7 +1750,7 @@ Term copy(Location cell, Value **visited) {
     // fresh reference (fastCopy-invariants section 3).
     if (((Value *)src)->type == TermType)
       return copyTermValBox((TermVal *)src, visited);
-    else if (src != 0)
+    else if (src != VOID)
       incRef(src, 1);
     return src;
 
@@ -1767,22 +1767,7 @@ Term copy(Location cell, Value **visited) {
   }
 
   switch(termTag(src)) {
-  case LAM: {
-    // claim-then-recurse: record the mapping BEFORE the ports are copied,
-    // so cyclic bodies terminate and each pair is copied exactly once
-    Location newBase = allocPair();
-    *visited = fcVisitedAdd(*visited, key, newI60(newBase));
-    *visited = fcVisitedAdd(*visited, newI60(L + 1), newI60(newBase + 1));
-
-    // fill the two ports.  Holes (SUB) and plain leaves are shared as-is;
-    // everything else (pairs, VAR chains, VAL boxes) is copied recursively
-    // — which blows up in the default branch for any tag not handled yet
-    fcStore(newBase, copy(L, visited));
-    fcStore(newBase + 1, copy(L + 1, visited));
-    return newTerm(LAM, termLab(src), newBase);
-  }
-    break;
-
+  case LAM:
   case APP:
   case DUP:
   case LAZ:
@@ -1898,15 +1883,36 @@ Term copy(Location cell, Value **visited) {
       Location P = termLoc(val);
       Term hitP = fcVisitedGet(*visited, newI60(P));
       if (hitP != 0) {
-        // the thunk pair was already copied earlier in this walk (e.g.
-        // through a lazy-DUP self-reference port): share that copy
-        Term land = fcVisitedGet(*visited, newI60(tLoc));
-        if (land != 0)
-          return newTerm(VAR, 0, getI60(land));
-        Location R = allocPair();
-        fcStore(R, newTerm(LAZ, termLab(val), getI60(hitP)));
-        *visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
-        return newTerm(VAR, 0, R);
+	// the thunk pair was already copied earlier in this walk (e.g.
+	// through a lazy-DUP self-reference port): share that copy
+	Term land = fcVisitedGet(*visited, newI60(tLoc));
+	if (land != 0)
+	  return newTerm(VAR, 0, getI60(land));
+	Location R = allocPair();
+	fcStore(R, newTerm(LAZ, termLab(val), getI60(hitP)));
+	*visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
+	return newTerm(VAR, 0, R);
+      }
+      Term lazOp = get(portLoc(1, val));
+      if (termTag(lazOp) == DUP) {
+	Term dupedVal = get(portLoc(2, val));
+	while (termTag(dupedVal) == LAZ) {
+	  dupedVal = get(portLoc(2, dupedVal));
+	}
+	if (termTag(dupedVal) == VAR && !fcVisitedGet(*visited, newI60(termLoc(dupedVal)))) {
+	  Location B = allocPair();
+	  Term newDup = newTerm(DUP, 0, B);
+	  // claim-then-recurse (as in the LAM case): register before copying
+	  // the ports so the self-reference (the spine's p2 holding this LAZ
+	  // header) remaps into the copy and the cycle terminates
+	  *visited = fcVisitedAdd(*visited, newI60(P), newI60(B));
+	  *visited = fcVisitedAdd(*visited, newI60(P + 1), newI60(B + 1));
+	  Term laz = makePair(LAZ, 0, newDup,
+			      swap(cell, newTerm(VAR, 0, B)));
+	  fcStore(B, laz);
+	  fcStore(B + 1, laz);
+	  return newTerm(VAR, 0, B + 1);
+	}
       }
       Location B = allocPair();
       // claim-then-recurse (as in the LAM case): register before copying
@@ -1919,7 +1925,7 @@ Term copy(Location cell, Value **visited) {
       // the spine copy registered the copy's landing slot for tLoc
       Term land = fcVisitedGet(*visited, newI60(tLoc));
       if (land != 0)
-        return newTerm(VAR, 0, getI60(land));
+	return newTerm(VAR, 0, getI60(land));
       // non-spine shape: fresh landing cell holding a fresh header
       Location R = allocPair();
       fcStore(R, newTerm(LAZ, termLab(val), B));
@@ -1965,7 +1971,10 @@ void appVal(Term app, Term val) {
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
-    // subGraph("orig before", get(tv->trmLoc), 0);
+    // char s[100];
+    // sprintf(s, "orig before %ld", rdxCount);
+    // subGraph(s, get(tv->trmLoc), 0);
+
     Value *visited = (Value *)&emptyBMI;
     Term newT = copy(tv->trmLoc, &visited);
     // Term newT = fastCopy(get(tv->trmLoc));
@@ -2044,11 +2053,11 @@ void interact(Term neg, Term pos) {
       if (1) {
 	if (0) {
 	  fprintf(stderr, "%ld: ", graphCount);
-	  printRawTerm(neg);
-	  fprintf(stderr, " - ");
-	  printRawTerm(pos);
-	  fprintf(stderr, "\n");
-	  pb();
+	  // printRawTerm(neg);
+	  // fprintf(stderr, " - ");
+	  // printRawTerm(pos);
+	  // fprintf(stderr, "\n");
+	  // pb();
 	}
 
 	FILE *currDOT = dotFile;
