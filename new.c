@@ -1509,6 +1509,13 @@ static Value *fcVisitedAdd(Value *root, Term key, Term val) {
   return mutateAssoc(root, (Value *)key, (Value *)val, integerSha1(key), 0);
 }
 
+static Value *fcVisitedRmv(Value *root, Term key) {
+  // mutateAssoc consumes one ref on 'root' and returns the (possibly new)
+  // root holding one ref; integerSha1 is the same hasher getHashVal uses
+  // for I60 keys, so internal hash recomputation stays consistent
+  return baseDissoc(root, (Value *)key, integerSha1(key), 0);
+}
+
 // Returns the value mapped to 'key', or 0 if absent.  Stored values are
 // always I60 terms (refcount-free), so the found value can be handed back
 // as-is; 0 is never a stored value (newI60 of anything carries the I60 tag).
@@ -1702,6 +1709,7 @@ static Term copyTermValBox(TermVal *tv, Value **visited) {
     incRef((Term)tv, 1);
     return (Term)tv;
   }
+
   // second encounter: fcVisitedGet returns the stored box with +1,
   // which is this port's ref
   Term found = fcVisitedGet(*visited, newI60(tv->trmLoc));
@@ -1766,7 +1774,8 @@ Term copy(Location cell, Value **visited) {
     return newTerm(termTag(src), termLab(src), getI60(mapped));
   }
 
-  switch(termTag(src)) {
+  Tag srcTag = termTag(src);
+  switch(srcTag) {
   case LAM:
   case APP:
   case DUP:
@@ -1785,8 +1794,36 @@ Term copy(Location cell, Value **visited) {
     Location newBase = allocPair();
     *visited = fcVisitedAdd(*visited, key, newI60(newBase));
     *visited = fcVisitedAdd(*visited, newI60(L + 1), newI60(newBase + 1));
-    fcStore(newBase, copy(L, visited));
-    fcStore(newBase + 1, copy(L + 1, visited));
+    Term leftCopy = copy(L, visited);
+    Term rghtCopy = copy(L + 1, visited);
+    fcStore(newBase, leftCopy);
+    fcStore(newBase + 1, rghtCopy);
+    if (srcTag == DUP) {
+      if (termTag(leftCopy) == ERA) {
+	freePair(newBase);
+	*visited = fcVisitedRmv(*visited, key);
+	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	return rghtCopy;
+      } else if (termTag(rghtCopy) == ERA) {
+	freePair(newBase);
+	*visited = fcVisitedRmv(*visited, key);
+	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	return leftCopy;
+      }
+    } else if (srcTag == SUP) {
+      if (termTag(leftCopy) == NUL) {
+	freePair(newBase);
+	*visited = fcVisitedRmv(*visited, key);
+	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	return rghtCopy;
+      } else if (termTag(rghtCopy) == NUL) {
+	freePair(newBase);
+	*visited = fcVisitedRmv(*visited, key);
+	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	return leftCopy;
+      }
+    }
+
     return newTerm(termTag(src), termLab(src), newBase);
   }
     break;
@@ -1855,9 +1892,6 @@ Term copy(Location cell, Value **visited) {
     // copied network: claim it with a fresh lazy DUP so the original and
     // every copy get their own share through the link's two ports.
     switch (termTag(val)) {
-    case LAM:
-      return copyDupCell(tLoc, val);
-
     case LAZ: {
       // Lazy copy: the terminal is an unforced thunk.  Do NOT force it and
       // do NOT share it through a lazy DUP -- give the copy its own
