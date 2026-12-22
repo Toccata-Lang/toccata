@@ -46,6 +46,7 @@ Each rule is a subgraph with cases (numeric subscripts). Within a subgraph, case
 - [APP/NUL](#app-nul)
 - [APP/VAL](#app-val)
 - [SUB/NUL](#sub-nul)
+- [SUB/POS](#sub-pos)
 - [OP/NUL](#op-nul)
 - [OPX/NUM](#opx-num)
 - [OPY/NUM](#opy-num)
@@ -101,6 +102,14 @@ Each rule is a subgraph with cases (numeric subscripts). Within a subgraph, case
 ![SUBNUL.svg](SUBNUL.svg)
 
 - **Before:** Unnamed circle node connects to NUL. Circle aux ports carry `a`, `b`.
+- **After:** `a → NUL`, `b → ERA`.
+
+<a id="sub-pos"></a>
+### SUB/POS
+
+![SUBPOS.svg](SUBPOS.svg)
+
+- **Before:** SUB principal connects to POS (leaf `x`). SUB aux ports carry `a`, `b`.
 - **After:** `a → NUL`, `b → ERA`.
 
 <a id="op-nul"></a>
