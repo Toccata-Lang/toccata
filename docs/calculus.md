@@ -112,3 +112,10 @@ This is the interaction that enables the elimination of labels. Instead of copyi
 
 - **Before:** APP 1 principal connects to LAZ. LAZ aux ports connect to APP 2 and `v`.
 - **After:** APP 2 principal connects to 'v' and it's aux ports connect to 'c' and a SUB node that hold the deferred redex APP 1 and the result of APP 2 and 'v'.
+
+### SUB/(LAM/SUP)
+
+![SUBPOS](interactions/SUBPOS.svg)
+
+- **Before:** 'a' is waiting for 'x' to interact with.
+- **After:** 'a' and 'x' interact
