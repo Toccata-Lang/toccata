@@ -2,23 +2,15 @@
 
 ## Formalism
 
-This calculus is based on **interaction nets**. Each node has a polarity (positive or negative). Interactions only occur between one positive node and one negative node at their **principal ports**.
+This calculus is based on **interaction nets**. Each node has a polarity (positive or negative). Interactions only occur between one positive node and one negative node at their **principal ports**. A concrete implementation will have a number of different node types. For this discussion we'll limit ourselves to the minimum needed: LAM, APP, DUP, SUP, ERA, LAZ, SUB, ERA
 
 ### Port structure
 
 - **Triangles** (LAM, APP, SUP, DUP, LAZ) have 3 ports:
   - One **principal port** at the vertex — used for inter-node interactions
   - Two **auxiliary ports** on the same edge (the base) — connect to other nodes
-- **Non-triangles** (NUL, ERA, #) have a single port
+- **Non-triangles** (ERA) have a single port
 - **Aux port polarity** indicates the polarity of the node type it connects to
-
-### Wildcards
-
-| Wildcard | Resolves to |
-|----------|------------|
-| `*` | OPX, OPY, or APP |
-| `op` | OPX or OPY |
-| empty triangle | APP, OPX, OPY, or DUP |
 
 ## Node types
 
@@ -29,20 +21,49 @@ This calculus is based on **interaction nets**. Each node has a polarity (positi
 | **SUP** | positive | positive | positive |
 | **DUP** | negative | negative | negative |
 | **LAZ** | positive | negative | positive |
-| **OPX** | negative | positive | negative |
-| **OPY** | negative | positive | negative |
-| **NUL** | positive | — | — |
-| **ERA** | negative | — | — |
-| **#** | positive | — | — |
 | **SUB** | negative | negative | positive |
+| **ERA** | both | — | — |
 
-### SUB semantics
+### SUB Structure and Semantics
 
-SUB is a deferred redex — it stores a pair of terms waiting to be reduced. Its ports are only connected when the label is greater than 0. When the label is 0 (the term equals the SUB literal), nothing is connected to its ports and it acts as a no-op in interactions.
+SUB deserves a special note. In [HVM](https://github.com/HigherOrderCO/HVM4/tree/main), a SUB node is just an empty location for a positive value to be moved into in the future. In this scheme, a SUB node may be empty, but it may also be a deferred redex — it stores a pair of terms waiting to be reduced. One or both of the terms in the deferred redex will eventually circle back and point to the SUB node. Or rather the location that holds it. This breaks the "rules" of Interaction Combinators because two nodes point to a single location. In a sense, SUB nodes like this are not part of the network being reduced. They're a trick to efficiently store redex pairs that are waiting for data before they can be reduced.
+
+### LAZ Structure and Semantics
+
+In a sense, LAZ nodes are a dual to SUB nodes in that they also defer a redex. In this case, until the result of that redex is needed. A LAZ node will appear in a location where the value produced by the reduction will appear. Where a SUB node is negative, the LAZ node is positive. It will have two nodes pointing to it. A LAZ node may appear in one of two forms; a deferred DUP or a deferred APP. In the APP case, the negative port of the LAZ points to an APP node. That node might be the head of a spine of APP nodes where the final one will point back at the LAZ node. In this case, there will be a single incoming edge from another node also pointing to the LAZ node. In the DUP variant, The negative port of the LAZ will point to a DUP and then each port of the DUP will point back to the LAZ node. In the graphs below, these back edges are elimnated and the two edges coming from the nodes expecting the copies will point directly to the LAZ node.
 
 ## Interaction rules
 
-Each rule is a subgraph with a **Before** case (the redex) and an **After** case (the reduct). The numeric subscripts in the DOT source (`_1`, `_2`) are arbitrary labels with no implied ordering.
+Each rule is a subgraph with a **Before** case (the redex) and an **After** case (the reduct). We'll cover the standard Interaction Combinator rules first before the ones added for this scheme.
+
+### ERA/(APP/LAM/DUP/SUP)
+
+![ERALAM](interactions/ERALAM.svg)
+
+- **Before:** ERA connects to LAM principal. LAM aux ports carry `x`, `y`.
+- **After:** ERA → `x`, ERA → `y`.
+
+### SUB/ERA
+
+![SUBNUL](interactions/SUBNUL.svg)
+
+- **Before:** SUB principal connects to ERA. SUB aux ports carry `a`, `b`.
+- **After:** `a → ERA`, `b → ERA`.
+
+### ERA/LAZ DUP
+
+![ERALAZDUP1](interactions/ERALAZDUP1.svg)
+
+- **Before:** ERA connects to LAZ principal. `a` connects to LAZ principal. LAZ aux ports connect to DUP and `x`.
+- **After:** Whichever port on the DUP that contained the link back to the LAZ node is updated to hold the ERA term. If 'a' is then also interacted with ERA, then the LAZ and DUP nodes are erased and ERA is interacted with 'x'. If instead, 'a' forces the DUP, then 'x' is just interacted with 'a' and no DUP operation takes place.
+
+### ERA/LAZ APP
+
+![ERALAZOP](interactions/ERALAZOP.svg)
+
+- **Before:** ERA connects to LAZ principal. LAZ aux ports connect to APP and `v` (looping back to LAZ through APP).
+- **After:** ERA connects to `v`. ERA connects to APP. The port holding the LAZ term has been updated to hold the ERA term.
+Note that the APP could actually be a spine of APP nodes with the last one linking back to the LAZ.
 
 ### APP/LAM
 
@@ -50,80 +71,18 @@ Each rule is a subgraph with a **Before** case (the redex) and an **After** case
 
 - **Before:** APP principal connects to LAM principal. APP aux ports carry `a`, `b`. LAM aux ports carry `x`, `y`.
 - **After:** Direct `a → x`, `b → y` passthrough.
+This is the standard elimination interaction.
 
-### ERA/LAM
+### `APP/SUP`
 
-![ERALAM](interactions/ERALAM.svg)
-
-- **Before:** ERA connects to LAM principal. LAM aux ports carry `x`, `y`.
-- **After:** ERA → `x`, NUL → `y`.
-
-### APP/NUL
-
-![APPNUL](interactions/APPNUL.svg)
-
-- **Before:** APP principal connects to NUL. APP aux ports carry `a`, `b`.
-- **After:** `a → NUL`, `b → ERA`.
-
-### SUB/NUL
-
-![SUBNUL](interactions/SUBNUL.svg)
-
-- **Before:** SUB principal connects to NUL. SUB aux ports carry `a`, `b` (only if label > 0).
-- **After:** `a → NUL`, `b → ERA`.
-
-### OP/NUL
-
-![OPNUL](interactions/OPNUL.svg)
-
-- **Before:** `op` wildcard principal connects to NUL. `op` aux ports carry `a`, `b`.
-- **After:** `a → NUL`, `b → ERA`.
-
-### OPX/NUM
-
-![OPXNUM](interactions/OPXNUM.svg)
-
-- **Before:** OPX principal connects to `#`. OPX aux ports carry `a`, `b`.
-- **After:** `#` connects to OPY. OPY aux ports carry `#`, `b`. OPY principal connects to `a`.
-
-### OPY/NUM
-
-![OPYNUM](interactions/OPYNUM.svg)
-
-- **Before:** OPY principal connects to `#2`. OPY aux ports carry `#1`, `b`.
-- **After:** `b` connects to result `#1 op #2`.
-
-### `*/SUP`
-
-![NEGSUP](interactions/NEGSUP.svg)
 ![NEGSUP1](interactions/NEGSUP1.svg)
-![NEGSUP2](interactions/NEGSUP2.svg)
+![NEGSUP](interactions/NEGSUP.svg)
 
-- **Before:** `*` wildcard principal connects to SUP principal. `*` aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
-- **After:** SUP principal connects to `b`. SUP aux ports connect to two LAZ nodes. Each LAZ aux port connects to a `*` wildcard. Each `*` aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. `*` principal ports connect to LAZ. LAZ aux ports connect to DUP and `a`.
-- **After (x=NUL):** SUP aux port carries NUL. `*` principal connects directly to `y`.
-- **After (y=NUL):** SUP aux port carries NUL. `*` principal connects directly to `x`.
+- **Before:** APP principal connects to SUP principal. APP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
+- **After (x=ERA):** SUP aux port carries ERA. APP principal connects directly to `y`.
+- **After:** SUP principal connects to `b`. SUP aux ports connect to two LAZ nodes. Each LAZ aux port connects to an APP. Each APP aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. APP principal ports connect to LAZ. APP aux ports connect to the LAZy DUP, which in turn connects to 'a'.
+If one of the ports of the SUP node has an ERA, this just becomes an interaction betweent the APP node and the other port. Otherwise, we see the first introduction of a LAZy DUP node and LAZy APP nodes. The DUP is not forced until one of the values is needed. And the neither of APPs is forced until their values are needed. When they're forced, they'll in turn force the DUP. The forcing of a chain of LAZ interactions will be covered later.
 
-### ERA/SUP
-
-![ERASUP](interactions/ERASUP.svg)
-
-- **Before:** ERA connects to SUP principal. SUP aux ports carry `x`, `y`.
-- **After:** Two ERAs connect to `x` and `y`.
-
-### DUP/NUL
-
-![DUPNUL](interactions/DUPNUL.svg)
-
-- **Before:** DUP principal connects to NUL. DUP aux ports carry `a`, `b`.
-- **After:** `a → NUL`, `b → NUL`.
-
-### DUP/NUM
-
-![DUPNUM](interactions/DUPNUM.svg)
-
-- **Before:** DUP principal connects to `#`. DUP aux ports carry `a`, `b`.
-- **After:** `a → #`, `b → #`.
 
 ### DUP/LAM
 
@@ -131,68 +90,25 @@ Each rule is a subgraph with a **Before** case (the redex) and an **After** case
 
 - **Before:** DUP principal connects to LAM principal. DUP aux ports carry `a`, `b`. LAM aux ports carry `x`, `y`.
 - **After:** `a`, `b` each connect to a LAM. LAM aux ports connect to SUP. SUP principal connects to `x`. LAZ aux ports connect to DUP and `y`.
+This is the interaction that enables the elimination of labels. Instead of copying the "body" of the LAM (the network rooted at its positive port) incrementally, it is copied in bulk. This is done by recursively walking the network and creating a duplicate. The recursion bottoms out when a node it's already visited is encountered again, or when a SUB node is encountered that is "outside" the network. In other words, hasn't been visited yet. Notice that the negative port of the LAM is considered to be "inside" the network. When a SUB node outside the network is encountered, a LAZ DUP is created and the source network is modified to point to one of new DUP's ports, while the new network points to the other. There may be multiple SUB nodes like this encountered in the copy and all get the same treatment. (Naturally, this is the part where things could go off the rails, so this needs to be proven very carefully.)
 
-### DUP/SUP
-DUP/SUP has two variants depending on whether the DUP and SUP labels match.
+#### DUP/SUP
 
-#### DUP/SUP — same labels (annihilation)
+![DUPSUP](interactions/DUPSUP.svg)
 
-![DUPSUP1](interactions/DUPSUP1.svg)
+- **Before:** DUP principal connects to SUP principal. DUP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
+- **After:** `a` connects to a new SUP. `b` connects to a new SUP. Each new SUP aux ports connect to LAZ and DUP chains routing to `x`, `y`. The LAZ aux ports connect to DUP and the respective x/y terminals. DUP aux ports connect to LAZ and the other LAZ, forming cross-chains.
 
-- **Before:** `D_n` principal connects to `S_n` principal. DUP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
-- **After:** SUP aux port values wired into DUP aux ports: `x → a`, `y → b`. SUP node consumed, DUP node survives with rewired aux ports.
-
-#### DUP/SUP — different labels (commutation/expansion)
-
-![DUPSUP2](interactions/DUPSUP2.svg)
-
-- **Before:** `D_m` principal connects to `S_n` principal (m ≠ n). DUP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
-- **After:** `a` connects to a new `S_n`. `b` connects to a new `S_n`. Each new `S_n` aux ports connect to LAZ and DUP chains routing to `x`, `y`. The LAZ aux ports connect to DUP and the respective x/y terminals. DUP aux ports connect to LAZ and the other LAZ, forming cross-chains.
-
-### LAZ interactions — logical rules, not physical interaction rules
-
-**⚠️ Important:** LAZ nodes are positive-polarity but stored only in negative ports (APP port 2, DUP ports). A negative term can never interact with LAZ directly at its principal port — it always reaches LAZ through a VAR chain. Therefore these are **logical descriptions** of the reduct, not physical interaction rules in the jump table.
-
-**Physical dispatch:**
-- **ERA → LAZ**: `eraVar` → `eraseLazy` (dispatches based on thunk type)
-- **Non-ERA negative → LAZ**: Through VAR chain → `negVar` dispatch
-
-### ERA/LAZ DUP
-
-![ERALAZDUP1](interactions/ERALAZDUP1.svg)
-
-- **Before:** ERA connects to LAZ principal. `a` connects to LAZ principal. LAZ aux ports connect to `D` and `x`.
-- **After:** Empty triangle principal connects to LAZ. `a`, `b` connect to empty triangle aux ports. `c` connects to LAZ principal. LAZ aux ports connect to `D` and `x`.
-- **Physical handler:** `eraVar` → `eraseLazy` (DUP case with cycle detection)
-
-### ERA/LAZ DUP (loop)
-
-![ERALAZDUPLOOP](interactions/ERALAZDUPLOOP.svg)
-
-- **Before:** ERA connects to LAZ principal. `a` connects to LAZ principal. LAZ aux ports connect to `D` and `a` (looping back).
-- **After:** ERA connects to `a`. `a` connects to NUL.
-- **Physical handler:** `eraVar` → `eraseLazy` (DUP case with cycle detection — cycle detected)
-
-### (APP/OPX/OPY/DUP)/LAZ DUP
+### (APP/DUP)/LAZ DUP
 
 ![NEGLAZDUP](interactions/NEGLAZDUP.svg)
 
-- **Before:** Empty triangle principal connects to LAZ. `a`, `b` connect to empty triangle aux ports. `c` connects to LAZ principal. LAZ aux ports connect to `D` and `x`.
-- **After:** `x` connects to DUP principal. DUP aux ports connect to `c` and empty triangle principal. Empty triangle aux ports connect to `a`, `b`.
-- **Physical handler:** Non-ERA negative → VAR → dispatch via `negVar` path
+- **Before:** APP/DUP principal connects to LAZ. `a`, `b` connect to APP/DUP aux ports. LAZ aux ports connect to DUP and `x`.
+- **After:** `x` connects to DUP principal. DUP aux ports connect to an empty SUB and the APP/DUP principal.
 
-### ERA/LAZ (APP/OP)
-
-![ERALAZOP](interactions/ERALAZOP.svg)
-
-- **Before:** ERA connects to LAZ principal. LAZ aux ports connect to `*` wildcard and `x`. `*` aux ports carry `a`, `b` with a loop back to LAZ principal.
-- **After:** Two ERAs connect to `x` and ERA. NUL connects to `*` wildcard principal. `*` aux ports carry `a`, `b`. `a` connects to ERA.
-- **Physical handler:** `eraVar` → `eraseLazy` (APP/OP case)
-
-### (APP/OP)/LAZ (APP/OP)
+### APP/LAZ
 
 ![NEGLAZOP](interactions/NEGLAZOP.svg)
 
-- **Before:** Empty triangle principal connects to LAZ. LAZ aux ports connect to `*` wildcard and `x`. `*` aux ports carry `c`, `d` with `d` looping back to LAZ principal.
-- **After:** `x` connects to `*` wildcard principal. `*` aux ports carry `c`, `d`. Empty triangle principal connects to `d`. Empty triangle aux ports carry `a`, `b`.
-- **Physical handler:** Non-ERA negative → VAR → dispatch via `negVar` path
+- **Before:** APP 1 principal connects to LAZ. LAZ aux ports connect to APP 2 and `v`.
+- **After:** APP 2 principal connects to 'v' and it's aux ports connect to 'c' and a SUB node that hold the deferred redex APP 1 and the result of APP 2 and 'v'.
