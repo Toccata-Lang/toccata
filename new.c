@@ -88,6 +88,15 @@ Term newTerm(Tag tag, Lab lab, Location loc) {
     BOOM("Can't create VAL's with 'term-new'\n");
   }
 
+  switch(tag) {
+  case OPX:
+  case OPY:
+    break;
+
+  default:
+    lab = 0;
+  }
+
   u64 loc_bits = ((u64)loc) & LOC_MASK;
   u64 lab_bits = ((u64)lab) & LAB_MASK;
   u64 tag_bits = ((u64)tag) & TAG_MASK;
@@ -114,7 +123,7 @@ Lab termOp(Term term) {
 }
 
 Lab termLab(Term term) {
-  return termOp(term);
+  return 0;
 }
 
 char hasLocation(Term tree) {
@@ -278,13 +287,6 @@ Location allocPair(void) {
 }
 
 void freeLoc(Location loc) {
-#ifdef SAFETY
-  Term currVal = get(loc);
-  if (currVal == VOID)
-    BOOM("double free of odd location");
-  else if (termTag(currVal) == ERA && termLab(currVal) == 0xff)
-    BOOM("double free of even location");
-#endif
 #ifdef NON_ATOMIC
   nodeBuff[loc] = VOID;
 #else
@@ -389,7 +391,7 @@ void forceLazy(Term z) {
 
     if (termTag(pos) == VAR) {
       Location posLoc = termLoc(pos);
-      Term lz = swap(posLoc, makePair(SUB, 6, neg, pos));
+      Term lz = swap(posLoc, makePair(SUB, 0, neg, pos));
       if (termTag(lz) == LAZ) {
         forceLazy(lz);
       }
@@ -499,9 +501,6 @@ Term makePair(Tag tag, Lab lab, Term fst, Term snd) {
   // Check port polarities based on pair type
   switch (tag) {
   case SUB:
-    if (lab == 0)
-      BOOM("Invalid SUB pair creation");
-    
   case LAM:
   case LAZ:
     // Port 1 must be negative
@@ -788,7 +787,7 @@ Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
 	incRef(argsStruct->args[i], 1);
       Term s1 = take(portLoc(1, arg));
       Term s2 = take(portLoc(2, arg));
-      Lab supLabel = termLab(arg);
+      Lab supLabel = 0;
       int argsCount = argsStruct->count;
       argsStruct->count += 1;
 
@@ -1076,13 +1075,12 @@ void negSup(Term neg, Term sup) {
   } else if (termTag(tm2) == ERA) {
     pushRedex(neg, tm1);
   } else {
-    Lab supLab = termLab(sup);
+    Lab supLab = 0;
     Tag negTag = termTag(neg);
-    Lab negLab = termLab(neg);
 
-    char s[100];
-    sprintf(s, "orig before %ld", rdxCount);
-    subGraph(s, get(portLoc(1, neg)), 0);
+    // char s[100];
+    // sprintf(s, "orig before %ld", rdxCount);
+    // subGraph(s, get(portLoc(1, neg)), 0);
 
     /* no labels
     // make test14.toc pass with this
@@ -1112,6 +1110,7 @@ void negSup(Term neg, Term sup) {
     Term arg = take(portLoc(1, neg));
     Location ret = portLoc(2, neg);
     Term dp1 = makeLazyDup(supLab, arg);
+    Lab negLab = termOp(neg);
     Term cn1 = makePair(negTag, negLab,
 			 newTerm(VAR, 0, portLoc(1, dp1)),
 			 SUB);
@@ -1152,10 +1151,10 @@ void dupLam(Term dup, Term lam) {
 // - Same label: annihilation — aux ports rewired, both nodes consumed
 // - Different labels: commutation/expansion — new SUP + LAZ/DUP chains
 void dupSup(Term dup, Term sup) {
-  Lab dupLab = termLab(dup);
-  Lab supLab = termLab(sup);
+  Lab dupLab = 0;
+  Lab supLab = 0;
 
-  if (dupLab == supLab) {
+  if (0 && dupLab == supLab) {
     // BOOM("Yep, still happens");
     // Annihilation: both nodes consumed
     // Take SUP's aux ports
@@ -1448,7 +1447,7 @@ Term copy(Location cell, Value **visited) {
   Term mapped = fcVisitedGet(*visited, key);
   if (mapped != 0) {
     // already copied: point at the copy's base
-    return newTerm(termTag(src), termLab(src), getI60(mapped));
+    return newTerm(termTag(src), 0, getI60(mapped));
   }
 
   Tag srcTag = termTag(src);
@@ -1501,7 +1500,7 @@ Term copy(Location cell, Value **visited) {
       }
     }
 
-    return newTerm(termTag(src), termLab(src), newBase);
+    return newTerm(termTag(src), 0, newBase);
   }
     break;
 
@@ -1600,7 +1599,7 @@ Term copy(Location cell, Value **visited) {
 	if (land != 0)
 	  return newTerm(VAR, 0, getI60(land));
 	Location R = allocPair();
-	fcStore(R, newTerm(LAZ, termLab(val), getI60(hitP)));
+	fcStore(R, newTerm(LAZ, 0, getI60(hitP)));
 	*visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
 	return newTerm(VAR, 0, R);
       }
@@ -1637,7 +1636,7 @@ Term copy(Location cell, Value **visited) {
 	return newTerm(VAR, 0, getI60(land));
       // non-spine shape: fresh landing cell holding a fresh header
       Location R = allocPair();
-      fcStore(R, newTerm(LAZ, termLab(val), B));
+      fcStore(R, newTerm(LAZ, 0, B));
       *visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
       return newTerm(VAR, 0, R);
     }
@@ -1735,19 +1734,6 @@ void negVar(Term neg, Term var) {
   return;
 }
 
-void dupSub(Term dup, Term sub) {
-  if (termLab(dup) == 1) {
-    if (termLab(sub) > 0 && termLoc(dup) == termLoc(sub)) {
-      BOOM("Found it!!");
-      interact(sub, ERA);
-    }
-  } else {
-    printTerm("DUP", dup);
-    printTerm("SUB", sub);
-    badrdx(dup, sub);
-  }
-}
-
 void nop(Term app, Term ref) {
 }
 
@@ -1790,15 +1776,6 @@ void interact(Term neg, Term pos) {
   // if (rdxCount == 1484)
   // BOOM("all done");
   // */
-
-  // if (termLab(pos) == SUP && termLoc(pos) == 0x15a) {
-  // printTerm("NEG", neg);
-  // printTerm("POS", pos);
-  // }
-  // if (termLab(neg) == APP && termLoc(pos) == 0x2c) {
-  // printTerm("NEG", neg);
-  // printTerm("POS", pos);
-  // }
 
 #ifdef STATS
   if (termTag(neg) != ERA && termTag(pos) != ERA) {
@@ -1850,8 +1827,8 @@ void printRawTerm(Term t) {
     fprintf(stderr, "  FREE   ");
   } else {
     Tag tag = termTag(t);
-    Lab lab = termLab(t);
-    switch(termTag(t)) {
+    Lab lab = 0;
+    switch(tag) {
     case ERA:
     case I60:
     case F60:
@@ -1859,7 +1836,7 @@ void printRawTerm(Term t) {
       break;
 
     case SUB:
-      if (lab > 0) {
+      if (t != SUB) {
 	fprintf(stderr, "%s %x %.3lx", tagStr(tag), lab, (t >> (TAG_SIZE + LAB_SIZE)));
       } else
 	fprintf(stderr, "%s %x", tagStr(tag), lab);
@@ -1895,14 +1872,14 @@ void printRawTerm(Term t) {
 void printTerm(const char* prefix, Term term) {
   fprintf(stderr, "%s:\n", prefix);
   fprintf(stderr, "  Tag: %s (%d, 0x%x)\n", tagStr(termTag(term)), termTag(term), termTag(term));
-  Lab lab = termLab(term);
+  Lab lab = 0;
   switch(termTag(term)) {
   case VAL:
   case F60:
     break;
 
   case ERA:
-    fprintf(stderr, "  Label: %.3x\n", termLab(term));
+    fprintf(stderr, "  Label: %.3x\n", 0);
     break;
 
   case REF:
@@ -1952,7 +1929,7 @@ void printTerm(const char* prefix, Term term) {
     break;
 
   case SUB:
-    if (lab == 0)
+    if (term == SUB)
       break;
     
   default:
@@ -2050,7 +2027,6 @@ void hvmInit(u64 size) {
   interactions[OPY][VAR] = &negVar;
   interactions[DUP][VAR] = &negVar;
   interactions[DUP][REF] = &dupLeaf;
-  interactions[DUP][SUB] = &dupSub;
   interactions[ERA][REF] = &nop;
   interactions[ERA][ERA] = &nop;
 
@@ -2082,7 +2058,7 @@ void hvmFree(void) {
 }
 
 void hvmReset(void) {
-  if (nodeBuff == NULL || nodeBuff == NULL) {
+  if (nodeBuff == NULL) {
     fprintf(stderr, "Error: Cannot reset uninitialized VM. Call hvmInit first.\n");
     BOOM("");
   }
@@ -2092,7 +2068,7 @@ void hvmReset(void) {
   memset(nodeBuff, 0, buffSize * sizeof(Term));
 
   // Reset node index
-  atomic_store_explicit(&buffEnd, 0, memory_order_relaxed);;
+  atomic_store_explicit(&buffEnd, 2, memory_order_relaxed);;
 
   // Initialize the free list (initially empty)
   freeList = EMPTY_FREE_LIST;
@@ -2146,7 +2122,7 @@ void printBuff(Location start, Location end) {
   fprintf(stderr, "nodeBuff contents from %u to %u:\n", start, end);
   for (Location i = start; i < end; i += 2) {
     Term t1 = buff[i];
-    if ((termLab(t1) != 0xFF) || buff[i + 1] != 0) {
+    if (t1 != 0xFF || buff[i + 1] != 0) {
       fprintf(stderr," %.3x  ", i);
       printRawTerm(t1);
       fprintf(stderr,"  ");

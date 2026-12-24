@@ -3526,7 +3526,6 @@ int main (int argc, char **argv) {
 	break;
 
       case SUP: {
-	Lab l = termLab(result);
 	Location loc = termLoc(result);
 	fprintf(stderr, "bad result SUP pair\n");
 	Term newResult = take(loc + 1) ;
