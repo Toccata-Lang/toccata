@@ -92,7 +92,7 @@ This is the standard elimination interaction.
 
 - **Before:** APP principal connects to SUP principal. APP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
 - **After (x=ERA):** SUP aux port carries ERA. APP principal connects directly to `y`.
-- **After:** The only live edge is SUP principal ↔ `b`. SUP aux ports connect to two LAZ nodes. Each LAZ aux port points at an APP — a thunk edge, not a live redex — and each APP aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. APP aux ports connect to the LAZy DUP, which in turn connects to `a`.
+- **After:** The only live edge is SUP principal ↔ `b`. SUP aux ports connect to two LAZ nodes; each LAZ's negative aux port points at its own thunk APP (`Z.α₁ → A.π` — a thunk edge, not a live redex), and each LAZ's other aux port connects to `x`/`y`. Each thunk APP's back-port points back at the LAZ that points at it, and its remaining aux port points at the LAZ of the shared LAZy DUP — both are location pointers, not port edges — and the LAZy DUP (one LAZ plus one DUP that is not forced) connects to `a`.
 If one of the ports of the SUP node has an ERA, this just becomes an interaction betweent the APP node and the other port. Otherwise, we see the first introduction of a LAZy DUP node and LAZy APP nodes. The DUP is not forced until one of the values is needed. And the neither of APPs is forced until their values are needed. When they're forced, they'll in turn force the DUP. The forcing of a chain of LAZ interactions will be covered later.
 
 
