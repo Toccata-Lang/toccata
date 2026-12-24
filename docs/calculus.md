@@ -66,8 +66,8 @@ Each rule is a subgraph with a **Before** case (the redex) and an **After** case
 
 ![ERALAZDUP1](interactions/ERALAZDUP1.svg)
 
-- **Before:** ERA connects to LAZ principal. `a` connects to LAZ principal. LAZ aux ports connect to DUP and `x`.
-- **After:** Whichever port on the DUP that contained the link back to the LAZ node is updated to hold the ERA term. If 'a' is then also interacted with ERA, then the LAZ and DUP nodes are erased and ERA is interacted with 'x'. If instead, 'a' forces the DUP, then 'x' is just interacted with 'a' and no DUP operation takes place.
+- **Before:** ERA and `a` each connect to the LAZ principal — as two location pointers (a LAZ/DUP thunk can have two location pointers to it). The LAZ aux ports connect to the DUP and `x`.
+- **After:** ERA's connection becomes a port edge to one of the DUP's aux ports — either aux works, since ERA is polarity-blind (E0 is legal on any port). The LAZ, DUP, `x`, and `a`'s pointer at the LAZ all survive. If 'a' is then also interacted with ERA, then the LAZ and DUP nodes are erased and ERA is interacted with 'x'. If instead, 'a' forces the DUP, then 'x' is just interacted with 'a' and no DUP operation takes place.
 
 ### ERA/LAZ APP
 
@@ -91,7 +91,7 @@ This is the standard elimination interaction.
 ![NEGSUP](interactions/NEGSUP.svg)
 
 - **Before:** APP principal connects to SUP principal. APP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
-- **After (x=ERA):** SUP aux port carries ERA. APP principal connects directly to `y`.
+- **After (x=ERA):** the SUP and the ERA on its aux port are consumed; the other aux terminal `y` rewires to the APP principal.
 - **After:** The only live edge is SUP principal ↔ `b`. SUP aux ports connect to two LAZ nodes; each LAZ's negative aux port points at its own thunk APP (`Z.α₁ → A.π` — a thunk edge, not a live redex), and each LAZ's other aux port connects to `x`/`y`. Each thunk APP's back-port points back at the LAZ that points at it, and its remaining aux port points at the LAZ of the shared LAZy DUP — both are location pointers, not port edges — and the LAZy DUP (one LAZ plus one DUP that is not forced) connects to `a`.
 If one of the ports of the SUP node has an ERA, this just becomes an interaction betweent the APP node and the other port. Otherwise, we see the first introduction of a LAZy DUP node and LAZy APP nodes. The DUP is not forced until one of the values is needed. And the neither of APPs is forced until their values are needed. When they're forced, they'll in turn force the DUP. The forcing of a chain of LAZ interactions will be covered later.
 
@@ -109,7 +109,7 @@ This is the interaction that enables the elimination of labels. Instead of copyi
 ![DUPSUP](interactions/DUPSUP.svg)
 
 - **Before:** DUP principal connects to SUP principal. DUP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
-- **After:** `a` connects to a new SUP. `b` connects to a new SUP. Each new SUP aux ports connect to LAZ and DUP chains routing to `x`, `y`. The LAZ aux ports connect to DUP and the respective x/y terminals. DUP aux ports connect to LAZ and the other LAZ, forming cross-chains.
+- **After:** `a` connects to a new SUP. `b` connects to a new SUP. Each new SUP's aux ports are location pointers — not port edges — to the two LAZ nodes (`α₁` to the first LAZ, `α₂` to the second), whose chains route to `x`, `y`: each LAZ's negative aux port connects to its DUP, and its other aux port connects to the respective `x`/`y` terminal. The DUP's aux ports are left free — the DUPs are not forced.
 
 ### (APP/DUP)/LAZ DUP
 
