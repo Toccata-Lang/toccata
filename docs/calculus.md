@@ -2,7 +2,7 @@
 
 ## Formalism
 
-This calculus is based on **interaction nets**. Each node has a polarity (positive or negative). Interactions only occur between one positive node and one negative node at their **principal ports**. A concrete implementation will have a number of different node types. For this discussion we'll limit ourselves to the minimum needed: LAM, APP, DUP, SUP, ERA, LAZ, SUB, ERA
+This calculus is based on **interaction nets**. Each node has a polarity (positive or negative). Interactions only occur between one positive node and one negative node at their **principal ports**. When two nodes interact, both nodes are consumed — in particular, ERA is consumed whenever it interacts with anything. An ERA sitting in an aux port is inert until the node holding it is reduced; when the parent is reduced, that ERA interacts with whatever is attached to the port. A concrete implementation will have a number of different node types. For this discussion we'll limit ourselves to the minimum needed: LAM, APP, DUP, SUP, ERA, LAZ, SUB
 
 ### Port structure
 
@@ -11,6 +11,18 @@ This calculus is based on **interaction nets**. Each node has a polarity (positi
   - Two **auxiliary ports** on the same edge (the base) — connect to other nodes
 - **Non-triangles** (ERA) have a single port
 - **Aux port polarity** indicates the polarity of the node type it connects to
+
+### Edge model
+
+Edges connect ports. There are three kinds of connection:
+
+- **Principal ↔ principal:** opposite polarity. These are the interaction edges — the redexes of the calculus.
+- **Aux ↔ principal:** same polarity. An aux port of polarity P connects to a node of polarity P. This is the rule the aux polarity column of the node table states. Example: LAZ's negative aux port connects to the negative DUP or APP.
+- **Aux ↔ aux:** opposite polarity. Each aux port's polarity matches the polarity of the node at the other end of the connection, so the two aux ports that meet are always of opposite polarity. Example: in APP/LAM, LAM's negative aux port meets APP's positive aux port.
+
+ERA is an atom with both polarities and may connect to any port.
+
+The single exception to this model is the lazy-DUP back edge (see LAZ Structure and Semantics): a DUP's negative aux ports point back at the positive LAZ.
 
 ## Node types
 
@@ -30,7 +42,7 @@ SUB deserves a special note. In [HVM](https://github.com/HigherOrderCO/HVM4/tree
 
 ### LAZ Structure and Semantics
 
-In a sense, LAZ nodes are a dual to SUB nodes in that they also defer a redex. In this case, until the result of that redex is needed. A LAZ node will appear in a location where the value produced by the reduction will appear. Where a SUB node is negative, the LAZ node is positive. It will have two nodes pointing to it. A LAZ node may appear in one of two forms; a deferred DUP or a deferred APP. In the APP case, the negative port of the LAZ points to an APP node. That node might be the head of a spine of APP nodes where the final one will point back at the LAZ node. In this case, there will be a single incoming edge from another node also pointing to the LAZ node. In the DUP variant, The negative port of the LAZ will point to a DUP and then each port of the DUP will point back to the LAZ node. In the graphs below, these back edges are elimnated and the two edges coming from the nodes expecting the copies will point directly to the LAZ node.
+In a sense, LAZ nodes are a dual to SUB nodes in that they also defer a redex. In this case, until the result of that redex is needed. A LAZ node will appear in a location where the value produced by the reduction will appear. Where a SUB node is negative, the LAZ node is positive. It will have two nodes pointing to it. A LAZ node may appear in one of two forms; a deferred DUP or a deferred APP. In the APP case, the negative port of the LAZ points to an APP node. That node might be the head of a spine of APP nodes where the final one will point back at the LAZ node. In this case, there will be a single incoming edge from another node also pointing to the LAZ node. In the DUP variant, The negative port of the LAZ will point to a DUP and then each port of the DUP will point back to the LAZ node. These back edges are a declared exception to the aux port polarity rule: the DUP's aux ports are negative, but the LAZ node is positive. They are structural to the deferred-DUP layout — they give the thunk its self-referential shape — and are not treated as ordinary network connections subject to that rule. In the graphs below, these back edges are eliminated and the two edges coming from the nodes expecting the copies will point directly to the LAZ node.
 
 ## Interaction rules
 
@@ -80,7 +92,7 @@ This is the standard elimination interaction.
 
 - **Before:** APP principal connects to SUP principal. APP aux ports carry `a`, `b`. SUP aux ports carry `x`, `y`.
 - **After (x=ERA):** SUP aux port carries ERA. APP principal connects directly to `y`.
-- **After:** SUP principal connects to `b`. SUP aux ports connect to two LAZ nodes. Each LAZ aux port connects to an APP. Each APP aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. APP principal ports connect to LAZ. APP aux ports connect to the LAZy DUP, which in turn connects to 'a'.
+- **After:** The only live edge is SUP principal ↔ `b`. SUP aux ports connect to two LAZ nodes. Each LAZ aux port points at an APP — a thunk edge, not a live redex — and each APP aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. APP aux ports connect to the LAZy DUP, which in turn connects to `a`.
 If one of the ports of the SUP node has an ERA, this just becomes an interaction betweent the APP node and the other port. Otherwise, we see the first introduction of a LAZy DUP node and LAZy APP nodes. The DUP is not forced until one of the values is needed. And the neither of APPs is forced until their values are needed. When they're forced, they'll in turn force the DUP. The forcing of a chain of LAZ interactions will be covered later.
 
 
@@ -88,7 +100,7 @@ If one of the ports of the SUP node has an ERA, this just becomes an interaction
 
 ![DUPLAM](interactions/DUPLAM.svg)
 
-- **Before:** DUP principal connects to LAM principal. DUP aux ports carry `a`, `b`. LAM aux ports carry `x`, `y`.
+- **Before:** DUP principal connects to LAM principal. DUP aux ports carry `x`, `y`. LAM aux ports carry `a`, `b`.
 - **After:** `a`, `b` each connect to a LAM. LAM aux ports connect to SUP. SUP principal connects to `x`. LAZ aux ports connect to DUP and `y`.
 This is the interaction that enables the elimination of labels. Instead of copying the "body" of the LAM (the network rooted at its positive port) incrementally, it is copied in bulk. This is done by recursively walking the network and creating a duplicate. The recursion bottoms out when a node it's already visited is encountered again, or when a SUB node is encountered that is "outside" the network. In other words, hasn't been visited yet. Notice that the negative port of the LAM is considered to be "inside" the network. When a SUB node outside the network is encountered, a LAZ DUP is created and the source network is modified to point to one of new DUP's ports, while the new network points to the other. There may be multiple SUB nodes like this encountered in the copy and all get the same treatment. (Naturally, this is the part where things could go off the rails, so this needs to be proven very carefully.)
 
