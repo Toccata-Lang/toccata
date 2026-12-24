@@ -10,7 +10,15 @@ reduction in full (§1, Stage I), sets up the pure-system translation rule by
 rule (§2, Stage II), and isolates the one claim the whole route turns on —
 the **Ω-blockade**: no net in this calculus can regenerate a self-application
 loop despite the duplication rules (§3, Stage III). Findings needing an owner
-ruling are marked **S-x**; none are resolved here.
+ruling are marked **S-x**. Status (2026-12-24): S-a RESOLVED (option b);
+S-b RESOLVED (option 3, stopgap kept, revisit after formalization);
+S-c DEMOTED by S-a (parked); S-d RESOLVED (formation = bookkeeping, k = 0).
+All four adjudication items now closed — see §5.
+
+**§7 (added after the 2027-01-04 TD completion) carries the route-(b) main
+line:** the ground/closedness side-condition fixed (Lemma 7.1, the
+debt-aware groundness class), Theorem 3-P restated for ground/typable nets,
+and the typed SN(Σ) citation. §0–§3 are retained as support and record.
 
 Sources of truth: docs/calculus-formal-net.md (the formal object, §1–§9),
 docs/calculus-preservation.md (the rule specifications R0–R11 as finally
@@ -40,7 +48,9 @@ fight: the classical SN citations are either duplication-free or typed, and
 this calculus is untyped and duplicating (R7 bulk-copies; R6b/R8 create DUP
 thunks). Whether 3-P holds as stated, or must be restricted to the
 ground/typable nets that Step 5's characterization already anticipates, is
-adjudication item **S-a**.
+adjudication item **S-a**. **SUPERSEDED by the ruling (2026-12-24):** the
+arbitrary-net statement is no longer claimed; the operative statement is the
+§7 restatement (ground/typable nets). §0.1 is kept for the record.
 
 ### 0.2 Shape of an embedding proof
 
@@ -80,6 +90,16 @@ the Ω-blockade (§3).
   restriction as goes through and states the remaining closure obligation
   precisely. Route (b) is preserved as a fallback whose cost (a net typing
   discipline does not yet exist in the formal object) is recorded under S-a.
+
+  **UPDATE (2026-12-24, S-a adjudication):** owner ruled **option (b)**.
+  Route (b) is now the main line: Theorem 3-P is restated for ground/typable
+  nets only, and SN is inherited from a typed Σ (System T / Girard-style
+  reducibility) instead of the Ω image-restriction. Route (a)'s machinery
+  (Stages I–III, Lemmas 1.1–1.2, 3.1–3.3) is retained as support: Stage I is
+  scope-independent, and the supply accounting is the type-free shadow of
+  what typing will charge formally. Ω, S-c, and T-1 are demoted off the
+  critical path (kept for the record; Ω only matters if route (a) is ever
+  revived). See §5, S-a.
 
 ## 1. Stage I: the extended system inherits SN
 
@@ -171,6 +191,22 @@ only finitely many object instances ever exist, so only finitely many k = 0
 events occur — contradicting cofinitely many. Both cases are impossible;
 the extended sequence is finite. ∎
 
+**Refinement (S-d ruling, 2026-12-24).** The "new instances" sentence can be
+stated exactly, per the preservation rule inventory: the growth rules
+(R6b/R7/R8) create **thunk (LAZ) instances only — never SUBs** (Lemma 3.1:
+the only free principals they create are LAZ principals). Of the SUB-creating
+rules, **R9 creates only a bare SUB** (a hole with no pair; its consumption is
+the pure step R11, so it contributes **no k = 0 formation event**), while
+**R10 alone creates a pair-receiving (deferred-redex) SUB** (F-h: SUB.α₁—APP₁.π
+plus an α₂ self-pointer; "the pair forms when the value arrives"). Hence the
+k = 0 *pair-formation* events are injected only by R10 firings — pure steps,
+finite in Case 2 — and each R10 SUB forms its pair at most once, before its
+single R11 firing (Lemma 1.1(a)). The k = 0 *forcing* events are injected only
+by the growth rules' thunk creations, likewise finite in Case 2, each thunk
+forced at most once (Lemma 1.1(b)). This discharges the formation-counting
+question S-d raised: pair formation is bookkeeping (k = 0), and its finiteness
+closes on the pure-step origin of every instance.
+
 ### 1.5 Stage I status
 
 Lemma 1.1: **proved**, robust to S-b. Lemma 1.2: **proved conditional on
@@ -231,6 +267,13 @@ shapes are:
 All ten core rules simulate with node count non-increasing and no
 duplication; no core rule can alone sustain an infinite sequence once the
 duplication-free fragment's SN is available for the image.
+
+> **Note (post-draft, F-emb-1):** the APP row labels above ("α₁(+) the
+> operator side, α₂(−) the argument side") are inverted by the rule-derived
+> flow reading — α₁(+) is the **argument** wire, α₂(−) the **continuation**
+> wire (evidence: R5's splices, R6b's `SUP.π—b` + thunked argument). Per the
+> graphs-over-prose ruling, docs/calculus-embedding.md §3.2 governs; this
+> table is route-(a)-era prose, kept for the record.
 
 **Obligation T-1 (open).** Define T formally (ground nets → sharing-λ
 terms) and verify each row of the table against the fixed definition,
@@ -365,7 +408,7 @@ chain meeting itself, mutually-recursive LAZ thunks, a SUB pointing at
 itself) must be run against the reducer or a small net model before Ω is
 claimed proved by hand.
 
-### 3.6 Fallback route (b), recorded
+### 3.6 Fallback route (b), recorded — ADOPTED as main line (2026-12-24)
 
 If Ω fails for arbitrary untyped nets — i.e., an ill-typed configuration can
 cycle — then Theorem 3-P is false as stated and must be restricted to the
@@ -389,36 +432,113 @@ characterization would have to carry the same hypothesis. This is S-a.
 | Theorem 3-E | ⚠ 3-E ⟸ 3-P + Stage I (Stage I proved; absorption is Step 6) |
 | Theorem 3-P | ⚠ 3-P ⟸ core SN (S-c, T-1) + Ω |
 
+  **UPDATE (2026-12-24, S-a adjudication):** the table above records the
+  pre-ruling route (a) state. Under the adopted route (b), Theorem 3-P is
+  restated for ground/typable nets and its proof obligation becomes the net
+  typing discipline (§5, S-a); Ω, S-c, T-1 are no longer load-bearing.
+
 ## 5. Adjudication items
 
-- **S-a (scope of Theorem 3-P).** Arbitrary untyped nets vs the
-  ground/typable nets Step 5 anticipates. If Ω fails for ill-typed nets,
-  Step 3 must be restated under the restricted hypothesis and route (b)
-  (§3.6) becomes the main line. Owner ruling needed. Note the sibling
-  phenomenon: the implementation's stranded-structure leaks
-  (docs/node-leaks.md, docs/closure-capture-sup-leak.md) show ill-typed
-  configurations do exist at the implementation level — they leak nodes
-  rather than loop, but they are the same family of configurations Ω must
-  exclude.
-- **S-b (R7 payloads).** Clone vs share for SUB payloads and thunk bodies
-  under the bulk copy (§1.3(c)). Lemma 1.1 holds under either reading; the
-  choice changes §3's accounting counts (clone adds fresh pairs/thunks per
-  outside node; share adds none). Owner ruling needed.
-- **S-c (citation scope).** The plan's Route A text asserts "Lafont proved
-  interaction combinators themselves are SN and confluent". The
-  duplication-augmented variants of interaction combinators are known to be
-  Turing-complete in the literature, so the citation can carry only the
-  duplication-free core unless the exact reference says otherwise. The exact
-  reference and its scope must be pinned before (T3) is load-bearing for
-  §2.2. Owner input needed.
-- **S-d (fresh SUB payloads).** R9/R10 create fresh SUBs; in the pure net
-  they are payload-free (formal-net §4). In the extended system, R10's SUB
-  receives its deferred pair "when the value arrives" (preservation R10).
-  Confirm that pair *formation* is bookkeeping, not a reduction step —
-  otherwise the step-classification in Lemma 1.2's proof must count it.
-- **T-1 (the translation T).** Formal definition of T on ground nets (and
-  its behavior on open nets / free ports), and per-rule verification of the
-  §2.2 table against it. Gated on S-c.
+- **S-a (scope of Theorem 3-P). RESOLVED (owner ruling, 2026-12-24):
+  option (b) — ground/typable nets.** Rationale: the owner's criterion is
+  the calculus's suitability as the foundation of a programming language;
+  the end-to-end result (Step 5's root characterization) only ever claims
+  anything about the unfolding of closed terms, so SN for arbitrary untyped
+  nets buys nothing the language needs, while option (a)'s Ω is open and
+  would have to cover the known family of ill-typed implementations
+  (docs/node-leaks.md, docs/closure-capture-sup-leak.md). Consequences:
+  1. **New obligation TD (typing discipline).** Define a typing for nets in
+     the formal object (polarity-based is the natural candidate), prove it
+     decidable and preserved by R0–R11 (Step 2's method extends), and fix
+     the ground/closedness side-condition. This is now Step 3's entry
+     obligation. **UPDATE (2027-01-04): TD defined and mechanically checked**
+     — docs/calculus-typing.md (tie-only schemas, decidability, preservation
+     by R0–R11 verified for all 165 rule instances via
+     tools/td-check/td_check.py). Remaining: the 3-P restatement and the
+     typed SN(Σ) citation (items 2–3 below).
+  2. **Theorem 3-P restated:** no infinite reduction sequence from a
+     ground/typable net. SN(Σ) is then cited from the typed target
+     (System T / Girard reducibility candidates) with duplication charged
+     against types; Ω is not required.
+  3. **Demoted:** Ω (route-a crux), S-c (Lafont citation scope — the typed
+     citation replaces it), T-1 (translation into an untyped sharing-λ);
+     all kept in this document for the record. Stage I (Lemmas 1.1–1.2) and
+     the Stage III supply accounting are scope-independent and stay useful:
+     the accounting is the type-free shadow of the typing charge.
+  4. **Step 5 coupling (now binding):** the root characterization must be
+     stated under the same ground/typable hypothesis; the two documents
+     must cite each other's scope.
+  5. **S-b's character changes:** clone-vs-share becomes a question about
+     what the typing discipline must record (payload structure), not just
+     about accounting counts.
+- **S-b (R7 payloads). RESOLVED (owner ruling, 2026-12-24): option 3 —
+  split by path, with the environment stopgap kept.** Ruling: body-internal
+  deferred structures are **cloned** (fresh pairs/thunks per encounter);
+  environment/outside structures are reached by **bridge** (ownership transfer /
+  LAZy-DUP links), never by cell sharing. This matches the shipped `copy()`
+  case table in `new.c` (inside pairs deep-copied via the visited HAMT;
+  bare holes bridged by eager-DUP claim + retry redex; TermVal boxes shared
+  unless they close over the copy set). **Stopgap:** outside *unforced* thunks
+  (VAR→LAZ terminals) are currently given a lazy *structural copy* — N copies
+  mean N reductions — which `new.c` and `docs/copy-suspend.md` both mark "NOT
+  the preferred approach." That stopgap is **kept for now**; the single-reduction
+  environment path (the injection design in `docs/copy-suspend.md`: per-consumer
+  lazy-DUP links, one reduction however many copies, shallow copies flowing back)
+  is **to be revisited after formalization is completed**, not before. Consequences:
+  1. The formal object's R7 bulk copy is specified with the clone-inside /
+     bridge-outside split; §3's accounting counts use the clone reading for
+     inside structures (fresh pairs/thunks per encountered inside deferred
+     structure) and the bridge reading for outside structures.
+  2. Lemma 1.1 (firing finiteness) holds under this reading: each inside clone
+     fires at most once per node; each bridged outside structure fires/forces
+     at most once globally.
+  3. The linearity hazard (a shared payload node's single value port receiving
+     two side-dependent values) does not arise: inside deferred structures are
+     never shared, so a side-dependent second value always has its own clone.
+     No side-independence lemma is required.
+  4. Implementation coupling (recorded, not blocking the formal proof): the
+     stopgap's teardown path carries the known `erase-lazy-leak` mechanism
+     (`eraseLazy`'s `t1 == LAZ` re-home branch orphans the re-homed VAR) and
+     the pair-194 UAF; these are prerequisites for the single-reduction
+     revisit, not for the formalization. Q6's per-link-teardown guarantees
+     remain unverified and are flagged in `docs/copy-suspend.md`.
+  5. **Revisit trigger:** after Steps 3–5 (SN, CR, root characterization)
+     are formalized and closed, reopen this item to commit the environment
+     path to reduce-once semantics (the injection design), at which point the
+     teardown fixes above become blocking.
+- **S-c (citation scope). DEMOTED by S-a (2026-12-24) — parked, not resolved.**
+  The plan's Route A text asserts "Lafont proved interaction combinators
+  themselves are SN and confluent". The duplication-augmented variants of
+  interaction combinators are known to be Turing-complete, so the citation can
+  carry only the duplication-free core unless the exact reference says
+  otherwise. Under S-a's ruling (option b), SN is inherited from a *typed*
+  target (System T / Girard reducibility candidates) with duplication charged
+  against types, so this citation is no longer load-bearing for (T3). It only
+  re-bites if route (a) is ever revived; no owner action needed now.
+- **S-d (fresh SUB payloads). RESOLVED (owner ruling, 2026-12-24): pair
+  formation is bookkeeping (k = 0).** Ruling, with the rule inventory pinned
+  down: **R9 always creates a bare SUB** (a hole; consumed by the pure step
+  R11's splice, no pair ever forms — drops out of S-d). **R10 alone creates a
+  pair-receiving SUB**, and does so immediately as a deferred redex (F-h:
+  SUB.α₁—APP₁.π + α₂ self-pointer; "the pair forms when the value arrives").
+  **R6b/R7/R8 create no SUBs** — only LAZ thunks (Lemma 3.1: LAZ principals
+  are the only free principals they create). Therefore the formation event S-d
+  asks about exists **only for R10's SUB**, and it is **bookkeeping (k = 0)**:
+  the value's arrival is driven by a pure reduction (APP₂—v), and the queuing
+  hands off to R11 (itself pure); formation does no reducing. **Finiteness
+  closure** (written into Lemma 1.2's refinement): formation events are
+  injected only by R10 firings — pure steps, finite in Lemma 1.2 Case 2 — and
+  each R10 SUB forms its pair at most once, before its single R11 firing
+  (Lemma 1.1(a)). Consequence: Lemma 1.2's step-classification counts pair
+  formation as a k = 0 event and its finiteness closes on the pure-step origin
+  of every deferred instance; no separate reduction-step accounting is needed.
+  The formal net stays payload-free (formal-net §1/§6 untouched), consistent
+  with the F-h resolution.
+- **T-1 (the translation T). DEMOTED by S-a (2026-12-24) — parked.** Formal
+  definition of T on ground nets (and its behavior on open nets / free ports),
+  and per-rule verification of the §2.2 table against it. Was gated on S-c;
+  both belong to Route A, which S-a's ruling (option b) supersedes with the
+  typed-target route. No owner action needed unless route (a) is revived.
 
 ## 6. Notes carried forward
 
@@ -426,9 +546,10 @@ characterization would have to carry the same hypothesis. This is S-a.
   all thirteen rules can enter the critical-pair analysis; no conditional
   rule remains. Once SN closes (Ω discharged), Newman's lemma reduces CR to
   local confluence as planned.
-- **Step 5:** S-a interacts directly — if SN is restricted to typable nets,
-  the root characterization must be stated under the same hypothesis, and
-  the two documents should cite each other's scope.
+- **Step 5:** S-a interacting directly is now the standing case — the
+  ruling (2026-12-24) restricts SN to typable nets, so the root
+  characterization must be stated under the same hypothesis, and the two
+  documents must cite each other's scope (binding, per §5 S-a.4).
 - **Step 6 (expansion/simulation):** the absorption list is unchanged
   (preservation §5) plus S-b and S-d. Lemma 1.2 is ready to consume it.
 - **Rule additions:** the zero-step analysis (§2.4) and the supply accounting
@@ -445,3 +566,189 @@ characterization would have to carry the same hypothesis. This is S-a.
   gaps G-1..G-3 recorded there (G-1: port-level forcing is under-formalized
   in the sources — a Step 6 obligation). S-b is NOT settled by the model
   (payload-free); it remains an owner ruling.
+
+## 7. Route (b) main line — Theorem 3-P restated for ground/typable nets
+
+(Added after the 2027-01-04 TD completion, docs/calculus-typing.md. This is
+the operative statement of Step 3 per the S-a ruling, §5 S-a.2: SN is claimed
+for **ground/typable** nets only, and inherited from a typed target. §0–§3's
+route-(a) machinery is retained as support: Stage I (Lemmas 1.1–1.2) is
+scope-independent, and the §3 supply accounting is the type-free shadow of
+the typing charge. Ω, S-c, T-1 are not load-bearing here.)
+
+### 7.1 The hypothesis class
+
+A net entering the sequence must satisfy two side-conditions, and the class
+must be **invariant** under reduction (so that the embedding of §7.3 is
+applicable at every step, not just the first):
+
+- **Typable** — the constraint system of docs/calculus-typing.md §1–§3 has a
+  solution (decidable, §4 there). Preservation by every rule: **TD-transport**
+  (typing.md §5, mechanically checked 165/165). Existence of a solution is
+  what the route needs (typing.md §7); no solution is required to be carried
+  across a step.
+- **Ground, debt-aware** — the side-condition fixed here. The naive
+  groundness of formal-net §5 ("no free ports; every aux port connected") is
+  **not preserved by R0–R11**: R6b's reduct leaves the unforced shared DUP's
+  auxes `D₁.α₁/α₂` free and the thunk APPs' pointer sites `Aᵢ.α₁/α₂` free;
+  R8 leaves eight free aux ports (four fresh-SUP pointer sites `Sᵢ.αⱼ`, four
+  unforced-DUP auxes); R9 opens a bare SUB hole (`SUB.α₁/α₂` free). (This
+  qualifies typing.md §8 item 1's shorthand "groundness is preserved by
+  R0–R11": true only in the debt-aware sense below.)
+
+**[decision] Definition (debt-aware groundness).** A well-formed net N is
+**ground** iff every free port of N is one of:
+
+- **(i) any principal port** — groundness constrains aux ports only
+  (formal-net §5's own parenthetical); by Lemma 3.1 the only free principals
+  any rule ever creates are LAZ location anchors;
+- **(ii) an aux port of a SUB node** — a *hole* awaiting its value
+  (R9's bare SUB; R10's `SUB.α₂` self-pointer site, F-h);
+- **(iii) an aux port of a DUP node D whose π carries the thunk edge
+  `D.π — Z.α₁` for some LAZ Z** — an *unforced thunk DUP* (R6b's `D₁`,
+  R7's `D₁`, R8's `D₂/D₃`; in the implementation these auxes carry location
+  pointers, per the Q5 ruling);
+- **(iv) an aux port of an APP node A whose π carries a thunk edge
+  `Z.α₁ — A.π` for some LAZ Z** — a *thunk APP's pointer sites*
+  (R6b's `A₁/A₂`: `α₁` points at the shared LAZy-DUP's LAZ, `α₂` back at
+  its own LAZ, F-n);
+- **(v) an aux port of a SUP node whose π is edged and whose both aux ports
+  are free** — an *R8 fresh SUP's pointer sites* (`S₂/S₃`, F-l);
+- **(vi) a port of an ERA node** — a parked/inert ERA (R3's Before pattern:
+  the ERA holds a location pointer at the LAZ and its pure-net port is free
+  until parked).
+
+No rule creates a free port outside these six species — that is Lemma 7.1.
+The species are pinned to the preservation doc's final edge lists (the same
+lists the td-checker transcribes); per typing.md §7's caveat, any future
+change to a final edge list must be mirrored here and in the checker.
+
+### 7.2 Lemma 7.1 (hypothesis-class invariance)
+
+**Claim.** If N is well-formed, ground (debt-aware), and typable, and
+N → N′ by any instance of R0–R11, then N′ is well-formed, ground, and
+typable.
+
+*Proof.* Well-formedness: Step 2 (preservation, all thirteen rules ✓).
+Typability: TD-transport (typing.md §5, 165/165 instances). Groundness:
+per-rule audit of the final edge lists — every free port created or exposed
+by the surgery is of a species (i)–(vi), and every pre-existing free port
+either stays free (same species — the species are structural, so untouched
+nodes keep theirs) or gains an edge:
+
+| Rule | Free-port effect | Species introduced |
+|------|------------------|--------------------|
+| R0 | none (both ERAs + edge consumed) | — |
+| R1 | none (terminals re-attached to fresh ERAs) | — |
+| R2 | none (as R1) | — |
+| R3 | one free DUP aux *gains* the parked ERA edge | (debt repaid) |
+| R4 | none (terminals re-attached to fresh ERAs) | — |
+| R5 | none (terminal–terminal splices) | — |
+| R6a | none (`y` re-wired to `APP.π`) | — |
+| R6b | `Z₃.π`; `A₁.α₁/α₂`, `A₂.α₁/α₂`; `D₁.α₁/α₂` | (i); (iv); (iii) |
+| R7 | `Z₁.π`; `D₁.α₁/α₂`; copied interior transports | (i); (iii) |
+| R8 | `Z₂.π`, `Z₃.π`; `S₂.α₁/α₂`, `S₃.α₁/α₂`; `D₂/D₃` auxes | (i); (v); (iii) |
+| R9 | `SUB.α₁/α₂`; `DUP.α₁/α₂` (were (iii)) gain edges | (ii); (debt converted (iii)→(ii)) |
+| R10 | `SUB.α₂` (self-pointer site) | (ii) |
+| R11 | SUB consumed; splice `a—x` — debt repaid | (debt removed) |
+
+Two transport notes. (a) **R7's bulk copy:** the Copy Lemma's isomorphism
+`S → copy(S)` preserves node type, port role, and every edge kind, so any
+debt species present inside the copied closure reappears, instance-for-
+instance, in the clone — the copy of a ground closure is ground. (b) **Debt
+discharge:** every debt site is consumed by a later event — (ii) by R11
+(SUB consumed), (iii) by forcing (the LAZ is consumed by R9/R10 or R3/R4 and
+the DUP's auxes rewire), (iv)/(v)/(vi) by the Step 6 expansion map absorbing
+the location pointers (preservation §5's list, unchanged). This mirrors
+§3's supply accounting exactly — under route (b) the accounting is no longer
+needed for SN (the typed target carries the charge, §7.3), but the debt
+bookkeeping is what keeps the hypothesis class invariant, which the
+embedding needs at every step. ∎
+
+**Converse obligation (Step 6, recorded not proved here):** the expansion
+E(M) of every *closed* extended net M must be ground in the debt-aware sense.
+This is the bridge from S-a's rationale (the result is about the unfolding of
+closed terms) to the hypothesis; it rides with the existing Step 6 absorption
+list.
+
+### 7.3 Theorem 3-P (restated) and the typed SN(Σ) citation
+
+**Theorem 3-P (route-b statement).** There is no infinite sequence
+N₀ → N₁ → N₂ → … of well-formed nets with every step an instance of R0–R11
+and every Nᵢ ground (debt-aware, §7.1) and typable (TD).
+
+*Proof skeleton (Route A architecture, §0.2, with a typed target Σ).*
+
+- **(T1) Translation.** A map T from ground/typable nets into the terms of Σ,
+  total on the hypothesis class. The reading is §2.2's: a ground net rooted
+  at a positive node reads as a λ-term with explicit sharing (LAM as
+  abstraction, APP as elimination, SUB as hole, LAZ as delayed let, SUP as
+  two-armed distribution, ERA as erasure, DUP as sharing site); the term's
+  types are read off a solution of the TD constraint system. This is the
+  former obligation T-1, now *typed* — the parked T-1 targeted an untyped
+  sharing-λ and stays parked. The groundness hypothesis is what makes T
+  total (the reading needs a root and closed structure); typability is what
+  makes every subterm of T(N) typed.
+- **(T2) Simulation.** N → N′ implies T(N) →⁺_Σ T(N′): the per-rule shapes of
+  §2.2's table carry over rule by rule. The zero-step threat (§2.4 — R7 with
+  an empty closure) is answered by the typing charge rather than by route-a's
+  supply accounting: in a typed target, what R7 duplicates is a *typed*
+  closure, and duplication of typed terms is a terminating operation of Σ —
+  there is no untyped self-application loop to sustain. Concretely, Σ's
+  duplication events are charged against types: the copy inherits the
+  source's types (the Copy Lemma isomorphism is type-preserving under the TD
+  solution), and the reducibility argument of (T3) covers every typed term,
+  so no separate well-foundedness proof for duplication events is needed
+  (§2.4's fallback (i) is discharged by typing, not by a Route-B-style
+  measure).
+- **(T3) SN(Σ).** Σ is the typed λ-calculus / System T level at which the
+  TD discipline lives; SN for all typable terms there is the classical
+  result — Tait's method / Girard's reducibility candidates (Tait 1967;
+  Girard 1972; the System-T-level SN via reducibility candidates is
+  standard). The exact Σ presentation, the definition of T, and the
+  per-rule verification of (T2) are the remaining embedding obligation
+  (recorded below); the citation itself does not depend on Ω — no
+  image-restriction is needed because the *domain* is restricted.
+
+An infinite ground/typable net sequence would then map, by (T1) total on the
+class and Lemma 7.1 keeping every Nᵢ in the class, to an infinite Σ-sequence
+from T(N₀), contradicting (T3). ∎
+
+**Remaining embedding obligations** (the prose-level Step 3 work that is
+still open; **items 1–2 are drafted in docs/calculus-embedding.md** — Σ
+pinned (there §1: typed λ + explicit sharing + ⊤ + distribution), T defined
+(there §3), per-rule (T2) verified for all thirteen rules (there §4), with
+open sub-obligations E-1…E-3 and adjudication item E-a collected in its §6):
+
+1. ~~Pin Σ and define T formally~~ **Drafted** — docs/calculus-embedding.md
+   §1, §3 (item (T1) above); total-definition details = E-2 there (root
+   convention, traversal, pointer identities; debt ports are licensed by the
+   debt-aware groundness, embedding doc §3.3).
+2. ~~Verify (T2) non-emptiness per rule~~ **Drafted** —
+   docs/calculus-embedding.md §4: all thirteen rules verified at the reading
+   level against the preservation edge lists; the two zero-step threats
+   (R3, R7-with-empty-closure) fire directed steps by construction (there
+   §1.3). The ≡-framework lemma (permutation + transfer) = E-3 there.
+3. **Type-measure check (typing.md §8 item 4, binding when the embedding is
+   written):** expected discharge recorded in docs/calculus-embedding.md §5
+   — the candidate citations are all-typed-terms-shaped, so TD-transport
+   suffices and no net-theoretic measure is owed; closes iff E-1 closes on
+   such a citation.
+4. Discharge the Step 6 converse of §7.2 (expansions of closed extended nets
+   are debt-ground), which completes the hypothesis-class bridge.
+
+### 7.4 Scope and cross-references
+
+- **Theorem 3-E (extended system), restated:** SN for extended sequences
+  whose underlying pure nets are ground/typable. It follows from Theorem
+  3-P (route-b) plus Stage I — Lemmas 1.1–1.2 are scope-independent (§5
+  S-a.3) — plus the Step 6 absorption list (preservation §5, unchanged).
+- **Withdrawn:** the arbitrary-net statements of §0.1. Nothing in Steps 4–5
+  may rely on them.
+- **Step 5 coupling (S-a.4, binding):** the root characterization is stated
+  under the *same* hypothesis — ground (debt-aware, §7.1) and typable (TD) —
+  and cites §7.1 for the hypothesis class, docs/calculus-typing.md §1–§3 for
+  the typing and §5 for its preservation, and this section for the SN half.
+  The two documents cite each other's scope.
+- **Step 4 (CR)** is unaffected by the route choice and still reduces, via
+  Newman's lemma, to local confluence once SN closes (§6).
