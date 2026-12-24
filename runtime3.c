@@ -1243,7 +1243,7 @@ Vector *vectConj(Vector *vect, Term val) {
 void vectConjFn(Term ref, Term args) {
   NativeArgs arityArgs = {0, {}};
   args = strictArgs(ref, args, 2, &arityArgs);
-  Term result = NUL;
+  Term result = ERA;
   if (arityArgs.count == 2) {
     Term vect_1 = arityArgs.args[0];
     Term v_2 = arityArgs.args[1];
@@ -3021,7 +3021,7 @@ Term dupeGlobal(Location glbl) {
   case VAL:
   case I60:
   case F60:
-  case NUL:
+  case ERA:
   case REF:
     swap(glbl, gTerm);
     pushRedex(duper, gTerm);
@@ -3040,7 +3040,7 @@ Term dupeGlobal(Location glbl) {
       case VAL:
       case I60:
       case F60:
-      case NUL:
+      case ERA:
       case REF:
 	swap(glbl, varTerm);
 	pushRedex(duper, varTerm);
@@ -3314,7 +3314,7 @@ void collapseFn(Term ref, Term args) {
     pushRedex(args, f);
     break;
 
-  case NUL:
+  case ERA:
     args = take(portLoc(2, args));
     Term v = take(portLoc(1, args));
     move(portLoc(2, args), v);
@@ -3328,16 +3328,16 @@ void collapseFn(Term ref, Term args) {
 
     Tag t1 = termTag(v1);
     Tag t2 = termTag(v2);
-    if (t1 == NUL && t2 == NUL) {
+    if (t1 == ERA && t2 == ERA) {
       pushRedex(ERA, f);
       args = take(portLoc(2, args));
       arg = take(portLoc(1, args));
       move(portLoc(2, args), arg);
-    } else if (t2 == NUL) {
+    } else if (t2 == ERA) {
       swap(portLoc(1, args), v1);
       args = makePair(APP, 0, f, args);
       pushRedex(args, ref);
-    } else if (t1 == NUL) {
+    } else if (t1 == ERA) {
       swap(portLoc(1, args), v2);
       args = makePair(APP, 0, f, args);
       pushRedex(args, ref);
@@ -3390,7 +3390,7 @@ void freeGlobal(Term p) {
 void discardFn(Term ref, Term args) {
   Term arg = take(portLoc(1, args));
   switch(termTag(arg)) {
-  case NUL:
+  case ERA:
     freePair(portLoc(1, args));
     return;
     break;
@@ -3409,7 +3409,7 @@ void discardFn(Term ref, Term args) {
     swap(portLoc(1, args), arg);
     NativeArgs arityArgs = {0, {}};
     args = strictArgs(ref, args, 1, &arityArgs);
-    Term result = NUL;
+    Term result = ERA;
     if (arityArgs.count == 1) {
       dec_and_free(arityArgs.args[0], 1);
       freePair(portLoc(1, args));
@@ -3487,7 +3487,6 @@ int main (int argc, char **argv) {
       case F60:
 	break;
 	
-      case NUL:
       case ERA:
 	if (altsCount > 0) {
 	  result = alts[--altsCount];

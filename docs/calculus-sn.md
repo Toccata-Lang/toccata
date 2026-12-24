@@ -215,6 +215,13 @@ handed to Step 6 (preservation §5, unchanged). Stage I is architecturally
 complete: *once Step 6's absorption list is discharged and the pure system
 is SN, the extended system is SN.*
 
+**UPDATE (Step 6, this session): obligation (i) is DISCHARGED** — the
+absorption list (preservation §5) is discharged item-by-item and the
+simulation obligation (formal-net §6) is proved as Lemma 6.2 in
+docs/calculus-extended.md §2–§3; Lemma 1.2 is therefore **unconditional**.
+Stage I is closed; Theorem 3-E (extended SN) is proved in
+docs/calculus-extended.md §4.
+
 ## 2. Stage II: translating the pure rules
 
 ### 2.1 Choice of target
@@ -424,12 +431,12 @@ characterization would have to carry the same hypothesis. This is S-a.
 |-----------|--------|
 | Theorem shape and route architecture (§0) | fixed; **[decision]** route (a) |
 | Stage I: firing finiteness (Lemma 1.1) | ✓ proved (robust to S-b) |
-| Stage I: inheritance (Lemma 1.2) | ✓ proved, conditional on the simulation obligation (Step 6 list) |
+| Stage I: inheritance (Lemma 1.2) | ✓ proved — the simulation obligation (its condition (i)) is DISCHARGED (Step 6, docs/calculus-extended.md §3, Lemma 6.2); Lemma 1.2 unconditional |
 | Stage II: core simulation, §2.2 | ✓ shape-level; SN inheritance conditional on S-c and T-1 |
 | Stage II: growth-rule simulation, §2.3–2.4 | ⚠ zero-step threat identified; resolved by taking strategy (ii) |
 | Stage III: supply accounting (Lemmas 3.1–3.3) | ✓ proved from the preservation edge lists |
 | Stage III: Obligation Ω (thunk acyclicity / no dependency regeneration) | ⚠ **open — the crux** |
-| Theorem 3-E | ⚠ 3-E ⟸ 3-P + Stage I (Stage I proved; absorption is Step 6) |
+| Theorem 3-E | ✓ **proved** (Step 6 — docs/calculus-extended.md §4: 3-E ⟸ 3-P + Stage I, Stage I unconditional since the absorption discharge) |
 | Theorem 3-P | ⚠ 3-P ⟸ core SN (S-c, T-1) + Ω |
 
   **UPDATE (2026-12-24, S-a adjudication):** the table above records the
@@ -584,7 +591,8 @@ applicable at every step, not just the first):
 
 - **Typable** — the constraint system of docs/calculus-typing.md §1–§3 has a
   solution (decidable, §4 there). Preservation by every rule: **TD-transport**
-  (typing.md §5, mechanically checked 165/165). Existence of a solution is
+  (typing.md §5, mechanically checked 165/165 at the 2027-01-04 run;
+  157/157 on the 2026-12-24 post-CP-1 re-run — R11 is E1-only). Existence of a solution is
   what the route needs (typing.md §7); no solution is required to be carried
   across a step.
 - **Ground, debt-aware** — the side-condition fixed here. The naive
@@ -623,6 +631,14 @@ The species are pinned to the preservation doc's final edge lists (the same
 lists the td-checker transcribes); per typing.md §7's caveat, any future
 change to a final edge list must be mirrored here and in the checker.
 
+**UPDATE (Step-4 rulings, 2026-12-24):** the CP-1/CP-3/CP-4 rulings
+(docs/calculus-confluence.md §4) landed in the final edge lists — R11
+E1-only, R6b's non-ERA side-condition, R9's free-aux side-condition.
+The species list is **unchanged**: the side-conditions only narrow
+matches; species (iii) already encodes CP-4's freeness (an unforced thunk
+DUP's auxes are free), and the CP-2 ruling is a formal-net §7 amendment,
+not a rule change.
+
 ### 7.2 Lemma 7.1 (hypothesis-class invariance)
 
 **Claim.** If N is well-formed, ground (debt-aware), and typable, and
@@ -630,7 +646,8 @@ N → N′ by any instance of R0–R11, then N′ is well-formed, ground, and
 typable.
 
 *Proof.* Well-formedness: Step 2 (preservation, all thirteen rules ✓).
-Typability: TD-transport (typing.md §5, 165/165 instances). Groundness:
+Typability: TD-transport (typing.md §5, 157/157 instances post-CP-1;
+165/165 at the 2027-01-04 run). Groundness:
 per-rule audit of the final edge lists — every free port created or exposed
 by the surgery is of a species (i)–(vi), and every pre-existing free port
 either stays free (same species — the species are structural, so untouched
@@ -665,11 +682,33 @@ needed for SN (the typed target carries the charge, §7.3), but the debt
 bookkeeping is what keeps the hypothesis class invariant, which the
 embedding needs at every step. ∎
 
-**Converse obligation (Step 6, recorded not proved here):** the expansion
-E(M) of every *closed* extended net M must be ground in the debt-aware sense.
+**Converse (Step 6) — PROVED 2026-12-24.** The expansion E(M) of every
+*closed* extended net M is ground in the debt-aware sense.
+
+*Proof.* Induction on M's deferred structure, well-founded by the expansion
+map's own grant (formal-net §6: each deferred pair fires at most once; thunk
+structures are acyclic). E(M) replaces each deferral device with its pure-net
+unfolding (back edges eliminated). M is closed, so no port of M is free: every
+port is either edged within M or carried by a deferral device. Hence the free
+ports of E(M) arise only from the devices' unfolding interfaces, and each
+device's interface is a debt species:
+
+| Deferral device | Unfolding in E(M) | Free ports left | Species |
+|-----------------|-------------------|-----------------|---------|
+| SUB payload (deferred pair) | hole structure; the pure net carries the real value edge (F-h) | SUB aux ports; R10's self-pointer site (absorbed as an edge — its site free) | (ii) |
+| LAZ deferred form | unforced thunk layout (docs/interactions/) | thunk-DUP auxes; thunk-APP pointer sites; R8-fresh-SUP pointer sites | (iii), (iv), (v) |
+| Location pointers (VAR chains) | expanded into pure edges — preservation §5's absorption list names every species (F-c/F-n/F-l/F-h/F-b) | none — the pointed ports gain edges | — |
+| Queued redex pairs (pushRedex) | deferral of a wire the pure net carries as an edge — unfolded to an edge | none | — |
+| Parked/inert ERA | the ERA holds its location pointer; its pure port is free until parked | the ERA's port | (vi) |
+
+Principal ports are unconstrained by definition (species (i)); groundness
+constrains aux ports only. Every free port of E(M) is therefore of a species
+(i)–(vi): E(M) is debt-ground. ∎
+
 This is the bridge from S-a's rationale (the result is about the unfolding of
-closed terms) to the hypothesis; it rides with the existing Step 6 absorption
-list.
+closed terms) to the hypothesis; the absorption list it rides with is
+preservation §5's, unchanged — the proof's case table is that list read as
+device interfaces.
 
 ### 7.3 Theorem 3-P (restated) and the typed SN(Σ) citation
 
@@ -729,13 +768,14 @@ open sub-obligations E-1…E-3 and adjudication item E-a collected in its §6):
    level against the preservation edge lists; the two zero-step threats
    (R3, R7-with-empty-closure) fire directed steps by construction (there
    §1.3). The ≡-framework lemma (permutation + transfer) = E-3 there.
-3. **Type-measure check (typing.md §8 item 4, binding when the embedding is
-   written):** expected discharge recorded in docs/calculus-embedding.md §5
-   — the candidate citations are all-typed-terms-shaped, so TD-transport
-   suffices and no net-theoretic measure is owed; closes iff E-1 closes on
-   such a citation.
-4. Discharge the Step 6 converse of §7.2 (expansions of closed extended nets
-   are debt-ground), which completes the hypothesis-class bridge.
+3. ~~Type-measure check (typing.md §8 item 4, binding when the embedding is
+   written)~~ **DISCHARGED 2026-12-24** — E-1 closed on the all-typed-terms
+citation (docs/calculus-embedding.md §1.4 C1–C4); TD-transport suffices and
+   no net-theoretic measure is owed (there §5).
+4. ~~Discharge the Step 6 converse of §7.2 (expansions of closed extended
+   nets are debt-ground)~~ **DISCHARGED 2026-12-24** — proved in §7.2 above
+   (Converse — PROVED: device-interface case table over preservation §5's
+   absorption list).
 
 ### 7.4 Scope and cross-references
 
@@ -743,6 +783,9 @@ open sub-obligations E-1…E-3 and adjudication item E-a collected in its §6):
   whose underlying pure nets are ground/typable. It follows from Theorem
   3-P (route-b) plus Stage I — Lemmas 1.1–1.2 are scope-independent (§5
   S-a.3) — plus the Step 6 absorption list (preservation §5, unchanged).
+  **PROVED (Step 6, this session):** docs/calculus-extended.md §4 — the
+  absorption list is discharged (§2, Lemma 6.1 + the discharge table), the
+  simulation obligation is Lemma 6.2 (§3), and Stage I is unconditional.
 - **Withdrawn:** the arbitrary-net statements of §0.1. Nothing in Steps 4–5
   may rely on them.
 - **Step 5 coupling (S-a.4, binding):** the root characterization is stated

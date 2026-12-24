@@ -176,6 +176,16 @@ ports of the same role, such that {u, v} ∈ E₁ iff {f(u), f(v)} ∈ E₂.
 are understood modulo ≅. Reduction is ≅-closed: N ≅ N₁ → N₂ ≅ N′ implies
 N → N′ (by renaming).
 
+**Adjudication (CP-2, owner ruling 2026-12-24; docs/calculus-confluence.md
+§4):** "ports of the same role" means **same node type + same polarity** —
+the two aux ports α₁/α₂ of a node type are interchangeable (aux-swap ≅;
+index-insensitive on aux ports). Rationale: every edge-legality rule (E2/E3)
+treats α₁/α₂ symmetrically for every node type, and the implementation is
+indifferent; the reading is required for the owner-adjudicated F-d
+nondeterminism (R3's ERA parking on either DUP aux) to be CR-compatible —
+under a strict index-sensitive reading, R3's two branches would be non-
+≅ and confluence would fail for R3.
+
 ## 8. Normal forms
 
 - N is in **normal form** iff it contains no redex: no legal E1 edge and no
@@ -189,6 +199,9 @@ N → N′ (by renaming).
 - A normal form that is also ground has every aux port connected and no
   principal↔principal edge; whether such a net is necessarily "rooted at a
   positive node" is exactly the content of Step 5 and is *not* assumed here.
+  **(Step 5 DONE — docs/calculus-normal-form.md: the ruled reading is the
+  graph-level R1–R4 characterization; the tree-shape hypothesis of §9
+  decision 5 is retired by owner ruling, F-nf-1.)**
 
 ## 9. Record of decisions and open questions
 
@@ -204,9 +217,20 @@ Decisions taken in this document:
    rely on X1 being exhaustive and explicit.
 4. Groundness is a hypothesis, not a theorem, for the root
    characterization (§5, §8).
-5. "Rooted at a positive node" means a **tree shape** — a single positive
-   root node with all other structure below it — as the working hypothesis
-   for Step 5, until we discover otherwise (§8).
+5. "Rooted at a positive node" means the **graph-level characterization**
+   of docs/calculus-normal-form.md Definition 1.3 (R1)–(R4) — rooted
+   (exactly one free non-anchor principal r, persisting across every step),
+   positive root, principal-terminal (no residual redex at any principal),
+   anchored/inert residue (every other free principal a LAZ anchor; every
+   free port r, an anchor, or a debt species (ii)–(vi) of sn.md §7.1, each
+   dormant) — plus the grant-conditional term reading (R5). **Owner ruling
+   (this session, F-nf-1, as recommended):** the former tree-shape working
+   hypothesis is **RETIRED** — it is false as a class-level theorem
+   (counterexample N_cyc: a rooted, positive, debt-ground, TD-typable
+   normal form whose root component contains a 4-cycle; calculus-normal-form.md
+   §4, machine-verified by tools/nf-check/nf_check.py). The term reading
+   applies wherever the acyclicity grant (embedding §3.5) holds — F-nf-2
+   ruled as recommended (closure (b)), same session.
 6. ERA–ERA edges can arise, and they simply cancel: both ERAs are consumed
    and the edge vanishes. They are therefore not normal-form atoms (§8).
 7. No interaction rule is expected to require an edge kind outside

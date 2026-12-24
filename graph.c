@@ -322,13 +322,6 @@ unsigned graphDown(char *title, Term root, unsigned currNodeCount, unsigned grap
   }
     break;
 
-  case NUL: {
-    fprintf(dotFile, noOutline, graphNum, nodeCount, "NUL");
-    fprintf(dotFile, "}\n");
-    return nodeCount++;
-  }
-    break;
-
   case LAM: {
     unsigned nodeNum = otherNodes++;
     Location rootNode = termLoc(root);

@@ -40,7 +40,6 @@ const char* tagStr(Tag tag) {
   case VAL: return "VAL";
   case VAR: return "VAR";
   case SUB: return "SUB";
-  case NUL: return "NUL";
   case ERA: return "ERA";
   case LAM: return "LAM";
   case APP: return "APP";
@@ -110,8 +109,12 @@ Tag termTag(Term term) {
 }
 
 // Get the label of a term
-Lab termLab(Term term) {
+Lab termOp(Term term) {
   return (Lab)((term >> TAG_SIZE) & LAB_MASK);
+}
+
+Lab termLab(Term term) {
+  return termOp(term);
 }
 
 char hasLocation(Term tree) {
@@ -120,7 +123,6 @@ char hasLocation(Term tree) {
   
   switch(termTag(tree)) {
   case VAL:
-  case NUL:
   case REF:
   case ERA:
   case I60:
@@ -168,7 +170,7 @@ void pushRedex(Term neg, Term pos) {
   if (neg == 0 && pos == 0)
     // shutdown the threads
     neg = 0;
-  else if (isPositive(neg) || isNegative(pos)) {
+  else if ((neg != ERA && isPositive(neg)) || (pos != ERA && isNegative(pos))) {
     printTerm("bad neg", neg);
     printTerm("bad pos", pos);
     BOOM("bad redex");
@@ -229,9 +231,9 @@ void freePair(Location loc) {
     default:
       // Set up the node to point to the current head
 #ifdef NON_ATOMIC
-      nodeBuff[loc] = newTerm(NUL, 0xFF, currTop);
+      nodeBuff[loc] = newTerm(ERA, 0xFF, currTop);
 #else
-      atomic_store_explicit(&nodeBuff[loc], newTerm(NUL, 0xFF, currTop), memory_order_relaxed);
+      atomic_store_explicit(&nodeBuff[loc], newTerm(ERA, 0xFF, currTop), memory_order_relaxed);
 #endif
       freeList = loc;
       break;
@@ -280,7 +282,7 @@ void freeLoc(Location loc) {
   Term currVal = get(loc);
   if (currVal == VOID)
     BOOM("double free of odd location");
-  else if (termTag(currVal) == NUL && termLab(currVal) == 0xff)
+  else if (termTag(currVal) == ERA && termLab(currVal) == 0xff)
     BOOM("double free of even location");
 #endif
 #ifdef NON_ATOMIC
@@ -406,12 +408,12 @@ void move(Location negLoc, Term pos) {
   Tag negTag = termTag(neg);
 
 #ifdef SAFETY
-  if (isNegative(pos)) {
+  if (pos != ERA && isNegative(pos)) {
     char s[50];
     sprintf(s,"trying to move a negative to location %.3x: %p", negLoc, (void *)neg);
     BOOM(s);
   }
-  if (isPositive(neg)) {
+  if (neg != ERA && isPositive(neg)) {
     char s[50];
     printTerm("moved pos", pos);
     printTerm("pos at neg", neg);
@@ -421,7 +423,7 @@ void move(Location negLoc, Term pos) {
 #endif
   if (negTag != SUB) {
     freeLoc(negLoc);
-    if (pos == NUL || neg == ERA)
+    if (pos == ERA || neg == ERA)
       interact(neg, pos);
     else 
       pushRedex(neg, pos);
@@ -463,7 +465,7 @@ bool isPositive(Term term) {
   case VAL:
   case VL1:
   case VAR:
-  case NUL:
+  case ERA:
   case LAM:
   case REF:
   case SUP:
@@ -775,8 +777,8 @@ Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
     }
       break;
 
-    case NUL:
-      move(resultLoc, NUL);
+    case ERA:
+      move(resultLoc, ERA);
       for (int i = 0; i < argsStruct->count; i++)
 	dec_and_free(argsStruct->args[i], 1);
       break;
@@ -840,11 +842,11 @@ void eraLeaf(Term neg, Term pos) {
 }
 
 // ERA/LAM interaction: ERA connects to LAM principal
-// After: ERA → port1, NUL → port2, body is erased
+// After: ERA → port1, ERA → port2, body is erased
 void eraLam(Term neg, Term pos) {
   Term body = take(portLoc(2, pos));
   interact(ERA, body);
-  move(portLoc(1, pos), NUL);
+  move(portLoc(1, pos), ERA);
 }
 
 // APP/LAM interaction - beta reduction
@@ -870,23 +872,23 @@ static void eraseBody(Term body) {
   interact(ERA, body);
 }
 
-// NUL interaction for negative triangle nodes (APP, OPX, OPY)
-// All have port structure {+ -}, same behavior: port1→NUL, port2→ERA
-void negNul(Term neg, Term pos) {
+// ERA interaction for negative triangle nodes (APP, OPX, OPY)
+// All have port structure {+ -}, same behavior: port1→ERA, port2→ERA
+void negERA(Term neg, Term pos) {
   // get the other possible redex queued up
-  move(portLoc(2, neg), NUL);
+  move(portLoc(2, neg), ERA);
   // before freeing the entire tree at 'neg'
   interact(ERA, take(portLoc(1, neg)));
 }
 
-// SUB/NUL interaction - circle node connects to NUL
+// SUB/ERA interaction - circle node connects to ERA
 // SUB has {- +} polarities — different from APP/OPX/OPY
-void subNul(Term neg, Term pos) {
-  // neg = SUB, pos = NUL
+void subERA(Term neg, Term pos) {
+  // neg = SUB, pos = ERA
   // SUB: port1=negative, port2=positive
   if (neg != SUB) {
     // get the other possible redex queued up
-    move(portLoc(1, neg), NUL);
+    move(portLoc(1, neg), ERA);
     // before freeing the entire tree at 'neg'
     interact(ERA, take(portLoc(2, neg)));
   }
@@ -903,9 +905,6 @@ void eraVal(Term neg, Term pos) {
   dec_and_free(pos, 1);
 }
 
-// DUP/NUL interaction: DUP principal connects to NUL
-// After: both DUP aux ports connect to NUL (a and b erased)
-// DUP/NUL and DUP/NUM: both ports get the positive term
 void dupLeaf(Term neg, Term pos) {
   if (termTag(pos) == VAL)
     incRef(pos, 1);
@@ -918,7 +917,7 @@ void dupLeaf(Term neg, Term pos) {
 void opyNum(Term neg, Term pos);
 void opxNum(Term neg, Term pos) {
   Term arg = swap(portLoc(1, neg), pos);
-  Lab op = termLab(neg);
+  Lab op = termOp(neg);
   switch (termTag(arg)) {
   case I60:
     opyNum(newTerm(OPY, op, portLoc(1, neg)), arg);
@@ -947,7 +946,7 @@ void opyNum(Term neg, Term pos) {
   Tag yType = termTag(pos);
   Location ret = portLoc(2, neg);
   u64 res;
-  Lab op = termLab(neg);
+  Lab op = termOp(neg);
 
 #ifdef SAFETY
   switch (termTag(x)) {
@@ -985,7 +984,6 @@ void opyNum(Term neg, Term pos) {
 
 void eraseLazy(Term laz) {
   // peek at the negative port of the LAZ node
-  // TODO: instead of peeking, use the label of 'laz' to tell what kind of thunk this is
   Term negLaz = get(portLoc(1, laz));
   switch (termTag(negLaz)) {
   case DUP: {
@@ -1005,6 +1003,7 @@ void eraseLazy(Term laz) {
     Tag t2 = termTag(origDup2);
 
     if (t1 == ERA && t2 == ERA) {
+      BOOM("This is still needed");
       freePair(termLoc(negLaz));
       interact(ERA, posLaz);
     } else if (t1 == LAZ) {
@@ -1021,7 +1020,7 @@ void eraseLazy(Term laz) {
   case OPX:
   case OPY:
   case APP:
-    move(portLoc(1, laz), NUL);
+    move(portLoc(1, laz), ERA);
     interact(ERA, take(portLoc(2, laz)));
     break;
 
@@ -1066,48 +1065,50 @@ Term getVar(Term var) {
     return var;
 }
 
-Term fastCopy(Term root);
 Term copy(Location cell, Value **visited);
 
 // distribute a negative through a SUP
 void negSup(Term neg, Term sup) {
   Term tm1 = take(portLoc(1, sup));
   Term tm2 = take(portLoc(2, sup));
-  if (termTag(tm1) == NUL) {
+  if (termTag(tm1) == ERA) {
     pushRedex(neg, tm2);
-  } else if (termTag(tm2) == NUL) {
+  } else if (termTag(tm2) == ERA) {
     pushRedex(neg, tm1);
   } else {
-    /* no labels
-    // make test14.toc pass with this
     Lab supLab = termLab(sup);
     Tag negTag = termTag(neg);
     Lab negLab = termLab(neg);
 
+    char s[100];
+    sprintf(s, "orig before %ld", rdxCount);
+    subGraph(s, get(portLoc(1, neg)), 0);
+
+    /* no labels
+    // make test14.toc pass with this
     Value *visited = (Value *)&emptyBMI;
+
     Term newT = copy(portLoc(1, neg), &visited);
-    // Term newT = fastCopy(get(tv->trmLoc));
+
     dec_and_free((Term)visited, 1);
 
     Term arg = take(portLoc(1, neg));
     Location ret = portLoc(2, neg);
 
     Term cn1 = makePair(negTag, negLab, arg, SUB);
+    swap(portLoc(2, cn1), makePair(LAZ, 0, cn1, tm1));
     Term cn2 = makePair(negTag, negLab, newT, SUB);
+    swap(portLoc(2, cn2), makePair(LAZ, 0, cn2, tm2));
     Term dp2 = makePair(SUP, supLab,
 			 newTerm(VAR, 0, portLoc(2, cn1)),
 			 newTerm(VAR, 0, portLoc(2, cn2)));
-
-    pushRedex(cn1, tm1);
-    pushRedex(cn2, tm2);
     move(ret, dp2);
+
+    subGraph("orig after", get(portLoc(1, neg)), 0);
+    subGraph("copy", newT, 0);
     // */
 
     //* original
-    Lab supLab = termLab(sup);
-    Tag negTag = termTag(neg);
-    Lab negLab = termLab(neg);
-
     Term arg = take(portLoc(1, neg));
     Location ret = portLoc(2, neg);
     Term dp1 = makeLazyDup(supLab, arg);
@@ -1226,80 +1227,6 @@ unsigned newDupLabel() {
   return dupLabel++;
 }
 
-// ---------------------------------------------------------------------------
-// fastCopy: structural copy of a term network.
-//
-// 'root' is a term of the network to copy (typically the LAM pair held by a
-// multi-ref TermVal in appVal, but any pair or leaf works).  A fresh copy of
-// the whole connected sub-network is allocated:
-//
-//   - every pair reachable from 'root' (through pair terms and VAR
-//     indirections, following both polarities) is allocated anew
-//   - a VAR that points inside the copied network is remapped to the
-//     corresponding cell of the copy
-//   - a VAR pointing outside the network is NOT shared: fcDupCell DUPs the
-//     closed-over value, the original's reference is left resolving through
-//     port 1 of the new DUP, and the copy's port gets a VAR to port 2
-//   - leaves are shared, not copied: I60/F60/REF/NUL/ERA/SUB are written
-//     into the copy as-is; a VAL in a copied port gets incRef'd (the copy
-//     holds a new reference)
-//   - holes stay holes: a bare SUB (or ERA) sitting in a port is reproduced
-//     as-is, so the copy's holes are fresh
-//   - cycles terminate: a pair's location is recorded in the mapping before
-//     its ports are copied, so self-referential structures (LAZ <-> APP,
-//     lazy-DUP loops) are handled
-//   - the original network is only read (get), except for the atomic claim
-//     swaps in fcDupCell
-//
-// The copy is a depth-first recursion: the pairs currently being copied are
-// the call stack, so no separate worklist is needed.  Stack depth equals
-// graph depth (source nesting + argument chains), which is small compared
-// to the pthread stack.
-//
-// Returns the copy of 'root' (same tag/label, new location).  For a leaf
-// root, returns the root itself (VAL incRef'd).
-//
-// The mapping table is per-thread scratch space, so fastCopy is safe to
-// call from different threads but is not re-entrant within one thread.
-
-// TODO: replace this big ass array with a hash-map
-__thread u32 *fcMap = NULL;   // old pair base >> 1 -> new pair base + 1 (0 = unmapped)
-__thread u32 fcMapSize = 0;
-
-// box memo: boxes (TermVal *) already descended into this fastCopy call ->
-// the fresh TermVal * copy. A box referenced by more than one port in the
-// copied net is copied once; each extra port incRefs the fresh box so its
-// refs equals the number of copy-ports that reference it. Growable array of
-// (key, value) with a linear scan (few distinct boxes per copy); cleared per
-// fastCopy call alongside fcMap.
-__thread void **boxMemoKey = NULL;
-__thread void **boxMemoVal = NULL;
-__thread u32 boxMemoCount = 0;
-__thread u32  boxMemoCap = 0;
-
-static TermVal *boxMemoGet(TermVal *tv) {
-  for (u32 i = 0; i < boxMemoCount; i++)
-    if (boxMemoKey[i] == (void *)tv)
-      return (TermVal *)boxMemoVal[i];
-  return NULL;
-}
-
-static void boxMemoPut(TermVal *tv, TermVal *tv2) {
-  if (boxMemoCount == boxMemoCap) {
-    u32 ncap = boxMemoCap ? boxMemoCap * 2 : 8;
-    void **nk = realloc(boxMemoKey, ncap * sizeof(void *));
-    void **nv = realloc(boxMemoVal, ncap * sizeof(void *));
-    if (!nk || !nv)
-      BOOM("boxMemo: realloc");
-    boxMemoKey = nk;
-    boxMemoVal = nv;
-    boxMemoCap = ncap;
-  }
-  boxMemoKey[boxMemoCount] = (void *)tv;
-  boxMemoVal[boxMemoCount] = tv2;
-  boxMemoCount++;
-}
-
 static void fcStore(Location loc, Term term) {
 #ifdef NON_ATOMIC
   nodeBuff[loc] = term;
@@ -1307,188 +1234,6 @@ static void fcStore(Location loc, Term term) {
   atomic_store_explicit(&nodeBuff[loc], term, memory_order_relaxed);
 #endif
 }
-
-// fcDupCell: the copy needs its own reference to the value that the
-// original's port cell 'c' references (outside the network being copied);
-// sharing it would let the copy and the original consume the same cell.
-//
-// The claim is a single atomic swap of 'c', so there is no read-then-act
-// race: whatever the swap displaces is what gets DUP'd.  After the claim,
-// the original's port resolves through port 1 of the fresh DUP 'd', and
-// the returned term points at port 2.  interact(d, cur) dispatches on what
-// 'c' actually held at claim time:
-//
-//   - a value (leaf / LAM / SUP / VAL): dupLeaf/dupLam/dupSup fills both
-//     ports immediately
-//   - a VAR: negVar follows the chain and splices 'd' into the terminal
-//     cell; a value there fills 'd', a hole there is where 'd' waits for
-//     the filler's move() to displace it and queue (d, V)
-//   - a LAZ: BOOMs until DUP/LAZ is implemented (see negVar)
-//   - a bare SUB: the port was a hole at claim time; a deferred redex is
-//     planted in the cell that will interact the filler's value with 'd'
-//     when it arrives, so the copy gets its own reference through port 2
-//
-// Returns the term to write into the copy's port: always a VAR to port 2
-// of 'd'.
-static Term fcDupCell(Location c) {
-  // TODO: make this a lazy DUP
-  BOOM("fcDupCell");
-  Term d = makePair(DUP, newDupLabel(), SUB, SUB);
-  Term cur = swap(c, newTerm(VAR, 0, portLoc(1, d)));
-  // the cell was a hole: plant a deferred redex so the value that
-  // fills it interacts with 'd'
-  Term retry = makePair(SUB, 5, d, newTerm(VAR, 0, termLoc(cur)));
-  cur = swap(termLoc(cur), retry);
-  if (cur != SUB) {
-    // the hole was filled between the two swaps
-    freePair(termLoc(retry));
-    interact(d, cur);
-  }
-  return newTerm(VAR, 0, portLoc(2, d));
-}
-
-unsigned needsCopy(Term p) {
-  Vector *vect = &((TermVal *)p)->closures;
-  if (vect->count > 0) {
-    for (unsigned i = 0; i < vect->count; i++) {
-      Location L = getI60(vectGet(vect, i));
-      if (fcMap[L >> 1]) {
-	return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-// copy the pair at 'L'
-static void fcCopyLoc(Location L) {
-  if (fcMap[L >> 1]) {
-    return;
-  }
-
-#ifdef STATS
-  atomic_fetch_add_explicit(&rdxCount, 1, memory_order_relaxed);
-#endif
-
-  Location Ln = allocPair();   // the copy of pair L
-  fcMap[L >> 1] = Ln + 1;
-
-  for (u32 n = 1; n <= 2; n++) {
-    Location pLoc = L + n - 1;   // where the VAR term 'p' is stored
-    Term p = get(pLoc);
-
-    while(termTag(p) == VAR) {
-      Location next = termLoc(p);
-      Term val = get(next);
-      if (termTag(val) == VAR) {
-	p = val;
-	pLoc = next;
-      } else
-	break;
-    }
-    Tag pTag = termTag(p);
-
-    if (pTag == VAR) {
-      Location pLoc = termLoc(p);
-      u32 m = fcMap[pLoc >> 1];
-      if (m) {
-	Term val = get(pLoc);
-	// inside the copied network: remap to the copy's cell
-        fcStore(Ln + n - 1, newTerm(VAR, 0, (m - 1) + (pLoc & 1)));
-
-	// if this is a lazy DUP, both ports of the DUP node need to point to the
-	// LAZ node
-	if (termTag(val) == LAZ &&
-	    termTag(get(portLoc(1, val))) == DUP) {
-	  Term newLaz = get((m - 1) + ((pLoc & 1) ? 0 : 1));
-	  fcStore((m - 1) + (pLoc & 1), newLaz);
-	}
-      } else {
-	Term val = get(pLoc);
-	if (termTag(val) == SUB) {
-	  // outside: DUP the closed-over value.  fcDupCell(pLoc) plants the
-	  // fresh DUP in the hole 'p' points at (pLoc) and, in the same claim,
-	  // replaces the VAR term 'p' (stored at pLoc) with a VAR to one of
-	  // the DUP's ports, so the original's reference is re-routed through
-	  // the DUP and the copy's port gets the other side.
-	  fcStore(Ln + n-1, fcDupCell(pLoc));
-	} else if (hasLocation(val)) {
-	  Location tp = termLoc(val);
-	  fcCopyLoc(tp);
-	  if (fcMap[pLoc >> 1]) {
-	    if (termTag(val) == LAZ &&
-		termTag(get(portLoc(1, val))) == DUP) {
-	      fcStore(fcMap[pLoc >> 1] - 1 + ((pLoc & 1)^1), ERA);
-	    }
-	    fcStore(Ln + n - 1, newTerm(VAR, 0, (fcMap[pLoc >> 1] - 1) + (pLoc & 1)));
-	  } else {
-	    Location v = allocPair();
-	    fcStore(v, newTerm(termTag(val), termLab(val), fcMap[tp >> 1] - 1));
-	    fcStore(Ln + n - 1, newTerm(VAR, 0, v));
-	  }
-	} else {
-	  if (termTag(val) == VAL)
-	    incRef(val, 1);
-	  fcStore(Ln + n - 1, val);
-	}
-      }
-    } else if (hasLocation(p)) {
-      // a pair: copy it (the mapping guards against cycles and
-      // double-copying), then point at the copy
-      Location pLoc = termLoc(p);
-      fcCopyLoc(pLoc);
-      fcStore(Ln + n - 1, newTerm(pTag, termLab(p), fcMap[pLoc >> 1] - 1));
-    } else if (pTag == VAL) {
-      if (p == 0 || ((Value *)p)->type != TermType || !needsCopy(p)) {
-        // not a TermType box (a Vector/String/etc., or the zero value):
-        // share it (a live heap value needs a fresh ref for the copy)
-        if (p != 0)
-          incRef(p, 1);
-        fcStore(Ln + n - 1, p);
-      } else {
-        // a boxed term: descend into the box's sub-network and re-base its
-        // back-edges onto the copy (fcMap remaps any VAR that targets a
-        // location also in the copy set). Sharing the box would leave its
-        // back-edges pointing at the ORIGINAL network. tv->trmLoc is the
-        // wrapper pair holding the sub-net root handle; copying it re-bases
-        // that handle onto the copy of its pair. The box memo copies each
-        // distinct box once and incRefs the fresh box for each extra port.
-        TermVal *tv = (TermVal *)p;
-        TermVal *tv2 = boxMemoGet(tv);
-        if (!tv2) {
-          fcCopyLoc(tv->trmLoc);
-          tv2 = malloc_term();
-          tv2->trmLoc = fcMap[tv->trmLoc >> 1] - 1;
-          boxMemoPut(tv, tv2);
-        } else {
-          incRef((Term)tv2, 1);
-        }
-        fcStore(Ln + n - 1, (Term)tv2);
-      }
-    } else {
-      // a plain leaf: share it
-      fcStore(Ln +n-1, p);
-    }
-  }
-}
-
-// Walk the subnetwork rooted at the LAM 'root' (following VAR chains at the
-// root, read-only) and append the location of every cell that any VAR in
-// the network points at but which is outside the network (not reachable
-// from 'root').  The walk mirrors fcCopyLoc: it descends through pairs and
-// TermType boxes and follows VAR chains at every port, marking pairs visited
-// in the visited HAMT (created and owned by fcOutsideLocs, threaded through
-// the walk as a parameter).
-//
-// A VAR chain's target cell — the cell the last VAR in the chain points at
-// — is classified by the term stored there:
-//   - bare SUB: the VAR points at a hole, which is outside — record it
-//   - a pair: the pair is reachable through this VAR, so it is inside the
-//     network — descend into it, record nothing
-//   - a leaf: the VAR points at a leaf cell outside the network — record it
-// The recorded location is appended to 'out' once per VAR chain that points
-// at it (no deduping).  'out' is the caller's mutable Vector; the locations
-// are stored as Locations cast to Value *.
 
 // The visited set for the fcOutside* walk: a scratch HAMT (runtime3's
 // hash-map) keyed by the pair's Location boxed as I60, with the key stored
@@ -1604,73 +1349,6 @@ void fcOutsideLocs(Location L, Vector *out) {
   dec_and_free((Term)visited, 1);
 }
 
-Term fastCopy(Term root) {
-  // follow VAR chains at the root (read-only)
-  Term rootVal = root;
-  while (termTag(rootVal) == VAR) {
-    root = rootVal;
-    rootVal = get(termLoc(rootVal));
-  }
-
-  Tag rootTag = termTag(rootVal);
-
-  // a leaf root is shared, not copied
-  if (!hasLocation(rootVal)) {
-    if (rootTag == VAL)
-      incRef(rootVal, 1);
-    return rootVal;
-  }
-
-  // (re)build the mapping table for this call
-  if (!fcMap) {
-    if (!buffSize)
-      BOOM("fastCopy: called before hvmInit");
-    fcMapSize = buffSize >> 1;
-    fcMap = (u32 *)calloc(fcMapSize, sizeof(u32));
-    if (!fcMap)
-      BOOM("fastCopy: calloc");
-  }
-  memset(fcMap, 0, fcMapSize * sizeof(u32));
-  boxMemoCount = 0;
-
-  Location rootLoc = termLoc(rootVal);
-  fcCopyLoc(rootLoc);
-  if (termTag(root) == VAR) {
-    return newTerm(VAR, 0, fcMap[termLoc(root) >> 1] - 1);
-  } else {
-    return newTerm(termTag(rootVal), termLab(rootVal), fcMap[rootLoc >> 1] - 1);
-  }
-}
-
-// The VAR case of 'copy' reached a terminal cell that is NOT in the
-// visited set: the location is one the original network closes over from
-// outside the copied network.  The copy must not share the cell (original
-// and copy would consume it together) and must not deep-copy the content
-// either (that is the fastCopy mistake).  Instead, claim the cell with a
-// fresh lazy DUP so every consumer -- the original's chain and each copy's
-// port -- gets its own share through the link's two ports (see
-// docs/copy-suspend.md).
-//
-// 'val' is the terminal content (a pair header, e.g. LAM).  The link is a
-// self-referencing LAZ/DUP (makeLazyDup), so forceLazy's existing lazy-DUP
-// branch handles it with no new forcing code: the value is reduced once and
-// each consumer receives a shallow copy of it.
-//
-// Race caveat: makeLazyDup wraps 'val' before the claim swap, so this
-// assumes the terminal cell is stable between the chain walk's read and the
-// claim (the copy path runs synchronously inside an interaction).  The
-// displaced term is checked against 'val'; the claim fails loudly if they
-// differ.
-static Term copyDupCell(Location tLoc, Term val) {
-  Term d = makeLazyDup(newDupLabel(), val);
-  Term displaced = swap(tLoc, newTerm(VAR, 0, portLoc(1, d)));
-  if (displaced != val)
-    BOOM("copyDupCell: terminal cell changed under claim");
-  // The copy's port gets port 2; the original's chain now resolves
-  // through port 1 of the link.
-  return newTerm(VAR, 0, portLoc(2, d));
-}
-
 // ---- Q7: TermVal box wiring for copy() (docs/copy-suspend.md) -----
 // fastCopy keeps needsCopy/boxMemo/fcMap for itself; the new copy folds
 // its box memo into the visited HAMT instead (no separate structure).
@@ -1743,7 +1421,6 @@ Term copy(Location cell, Value **visited) {
     return src;
 
   switch(termTag(src)) {
-  case NUL:
   case ERA:
   case REF:
   case I60:
@@ -1811,12 +1488,12 @@ Term copy(Location cell, Value **visited) {
 	return leftCopy;
       }
     } else if (srcTag == SUP) {
-      if (termTag(leftCopy) == NUL) {
+      if ( termTag(leftCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
 	*visited = fcVisitedRmv(*visited, newI60(L + 1));
 	return rghtCopy;
-      } else if (termTag(rghtCopy) == NUL) {
+      } else if (termTag(rghtCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
 	*visited = fcVisitedRmv(*visited, newI60(L + 1));
@@ -1874,7 +1551,7 @@ Term copy(Location cell, Value **visited) {
       return newTerm(VAR, 0, portLoc(2, d));
     }
 
-    // Leaves (numbers, NUL/ERA/REF) are immutable values: share as-is.
+    // Leaves (numbers, ERA/REF) are immutable values: share as-is.
     // A TermVal box is not a leaf: it goes through the Q7 wiring (share
     // unless it closes over the copy set, then deep-copy with a fresh box).
     if (!hasLocation(val)) {
@@ -1964,13 +1641,20 @@ Term copy(Location cell, Value **visited) {
       *visited = fcVisitedAdd(*visited, newI60(tLoc), newI60(R));
       return newTerm(VAR, 0, R);
     }
+      break;
+      
 
+    case SUP: {
+      return copy(tLoc, visited);
+    }
+      break;
+      
     default: {
       char msg[140];
       sprintf(msg, "copy: VAR closes over a %s node -- DUP injection not implemented\n",
 	      tagStr(termTag(val)));
       BOOM(msg);
-      return NUL;
+      return ERA;
     }
     }
   }
@@ -1982,7 +1666,7 @@ Term copy(Location cell, Value **visited) {
     sprintf(msg, "unhandled tag %s (0x%x) line: %d\n", tagStr(termTag(src)),
 	    termTag(src), __LINE__);
     BOOM(msg);
-    return NUL;
+    return ERA;
   }
     break;
   }
@@ -1996,24 +1680,18 @@ void appVal(Term app, Term val) {
   }
   TermVal *tv = (TermVal *)val;
   if (tv->refs == 1) {
-    Term trm = swap(tv->trmLoc, NUL);
+    Term trm = swap(tv->trmLoc, ERA);
     if (termTag(trm) == VAR)
       trm = take(termLoc(trm));
     interact(app, trm);
   } else {
     // multi-ref closure: this application gets its own structural copy of
     // the whole network; the original stays in tv->trmLoc for the others
-    // char s[100];
-    // sprintf(s, "orig before %ld", rdxCount);
-    // subGraph(s, get(tv->trmLoc), 0);
 
     Value *visited = (Value *)&emptyBMI;
     Term newT = copy(tv->trmLoc, &visited);
-    // Term newT = fastCopy(get(tv->trmLoc));
     dec_and_free((Term)visited, 1);
 
-    // subGraph("orig after", get(tv->trmLoc), 0);
-    // subGraph("copy", newT, 0);
     interact(app, newT);
   }
   dec_and_free(val, 1);
@@ -2061,7 +1739,7 @@ void dupSub(Term dup, Term sub) {
   if (termLab(dup) == 1) {
     if (termLab(sub) > 0 && termLoc(dup) == termLoc(sub)) {
       BOOM("Found it!!");
-      interact(sub, NUL);
+      interact(sub, ERA);
     }
   } else {
     printTerm("DUP", dup);
@@ -2081,7 +1759,7 @@ interactionFn interactions[16][16] = {
 void interact(Term neg, Term pos) {
   /*
   if (1) {
-    if (termTag(neg) != ERA && termTag(pos) != NUL) {
+    if (termTag(neg) != ERA && termTag(pos) != ERA) {
       if (1) {
 	if (0) {
 	  fprintf(stderr, "%ld: ", graphCount);
@@ -2123,7 +1801,7 @@ void interact(Term neg, Term pos) {
   // }
 
 #ifdef STATS
-  if (termTag(neg) != ERA && termTag(pos) != NUL) {
+  if (termTag(neg) != ERA && termTag(pos) != ERA) {
     atomic_fetch_add_explicit(&rdxCount, 1, memory_order_relaxed);
   }
 #endif
@@ -2174,7 +1852,6 @@ void printRawTerm(Term t) {
     Tag tag = termTag(t);
     Lab lab = termLab(t);
     switch(termTag(t)) {
-    case NUL:
     case ERA:
     case I60:
     case F60:
@@ -2221,11 +1898,10 @@ void printTerm(const char* prefix, Term term) {
   Lab lab = termLab(term);
   switch(termTag(term)) {
   case VAL:
-  case ERA:
   case F60:
     break;
 
-  case NUL:
+  case ERA:
     fprintf(stderr, "  Label: %.3x\n", termLab(term));
     break;
 
@@ -2345,17 +2021,15 @@ void hvmInit(u64 size) {
   buffSize = size;
 
   interactions[APP][LAM] = &appLam;
-  interactions[APP][NUL] = &negNul;
-  interactions[OPX][NUL] = &negNul;
-  interactions[OPY][NUL] = &negNul;
-  interactions[SUB][NUL] = &subNul;
-  interactions[ERA][NUL] = &eraLeaf;
+  interactions[APP][ERA] = &negERA;
+  interactions[OPX][ERA] = &negERA;
+  interactions[OPY][ERA] = &negERA;
+  interactions[SUB][ERA] = &subERA;
   interactions[ERA][I60] = &eraLeaf;
   interactions[ERA][F60] = &eraLeaf;
   interactions[ERA][LAM] = &eraLam;
   interactions[ERA][SUP] = &eraSup;
   interactions[ERA][VAR] = &eraVar;
-  interactions[DUP][NUL] = &dupLeaf;
   interactions[DUP][I60] = &dupLeaf;
   interactions[OPX][I60] = &opxNum;
   interactions[OPY][I60] = &opyNum;
@@ -2378,6 +2052,7 @@ void hvmInit(u64 size) {
   interactions[DUP][REF] = &dupLeaf;
   interactions[DUP][SUB] = &dupSub;
   interactions[ERA][REF] = &nop;
+  interactions[ERA][ERA] = &nop;
 
   // Initialize mutex for thread-safe redex operations
   if (pthread_mutex_init(&redexMutex, NULL) != 0) {
@@ -2440,7 +2115,7 @@ void checkBuff() {
   unsigned leaks = 0;
   for (Location i = 0; i < buffEnd; i += 2) {
     Term t1 = buff[i];
-    if (termTag(t1) != NUL || buff[i + 1] != 0) {
+    if (termTag(t1) != ERA || buff[i + 1] != 0) {
       leaks++;
     }
   }
@@ -2471,7 +2146,7 @@ void printBuff(Location start, Location end) {
   fprintf(stderr, "nodeBuff contents from %u to %u:\n", start, end);
   for (Location i = start; i < end; i += 2) {
     Term t1 = buff[i];
-    if ((termTag(t1) != NUL || termLab(t1) != 0xFF) || buff[i + 1] != 0) {
+    if ((termLab(t1) != 0xFF) || buff[i + 1] != 0) {
       fprintf(stderr," %.3x  ", i);
       printRawTerm(t1);
       fprintf(stderr,"  ");
@@ -2509,8 +2184,8 @@ void printFreeList(void) {
     while (ptr != EMPTY_FREE_LIST && count < 100) { // Limit to prevent infinite loops
       printf("%u -> ", ptr);
       Term next = get(ptr);
-      if (termTag(next) != NUL) {
-        printf("(INVALID: not NUL) ");
+      if (termTag(next) != ERA) {
+        printf("(INVALID: not ERA) ");
         break;
       }
       ptr = (Location)(next >> (TAG_SIZE + LAB_SIZE));

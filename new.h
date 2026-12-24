@@ -80,7 +80,6 @@ char *refName(Term ref);
 #define LAZ 0x07 // positive lazy node {- +}
 #define VL1 0x08 // positive native value alias
 #define REF 0x09 // positive reference
-#define NUL 0x0a // positive eraser
 #define ERA 0x0b // negative eraser
 #define OPX 0x0c // negative operation {+ -}
 #define OPY 0x0d // negative operation {+ -}

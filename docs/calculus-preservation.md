@@ -258,6 +258,13 @@ becomes an interaction between the APP node and the other port."
 
 #### R6b. general case — ✓ (re-specified per F-j; owner-confirmed)
 
+**Match and side-condition (pinned per CP-3 ruling, owner ruling 2026-12-24,
+docs/calculus-confluence.md §4):** redex `{APP.π, SUP.π}` (E1); `SUP.α₁`
+and `SUP.α₂` are **not ERA** — the general (non-degenerate) case. An ERA on
+either aux port is R6a's degenerate case; the side-condition makes R6a/R6b
+exclusive (the prose's own degenerate/general division) and closes the
+R6a×R6b critical pair.
+
 Prose After: "The only live edge is SUP principal ↔ `b`. SUP aux ports
 connect to two LAZ nodes. Each LAZ aux port points at an APP … and each APP
 aux port connects back to its LAZ. LAZ aux ports connect to `x`/`y`. APP aux
@@ -545,6 +552,12 @@ redexes: at most edges 1–2 (if `a`/`b` are principal −).
 
 - **Match:** redex `{N.π, LAZ.π}` (E1), `N ∈ {APP, DUP}` (negative); lazy-DUP
   thunk `LAZ.α₁—DUP.π`, `LAZ.α₂—x`; N's aux terminals `a`, `b`.
+  **Side-condition (pinned per CP-4 ruling, owner ruling 2026-12-24,
+  docs/calculus-confluence.md §4):** the thunk DUP's aux ports `DUP.α₁` and
+  `DUP.α₂` are **free** (an *unforced* thunk DUP, sn.md §7.1 species (iii)).
+  The surgery writes both; the side-condition makes explicit the freeness
+  preservation's own linearity check implicitly assumed, and closes the
+  surgery-write audit's sole two gaps.
 - **Surgery:** consume LAZ. N and DUP survive. New edges `N.π—DUP.α₁` and
   `DUP.α₂—SUB.π` (a fresh bare SUB). Re-wire `x` from `LAZ.α₂` to `DUP.π`.
 - **Check:**
@@ -593,13 +606,16 @@ redexes: at most edges 1–2 (if `a`/`b` are principal −).
 ### R11. SUB/(LAM/SUP) — ✓
 
 - **Match:** redex `{SUB.π, x}` where `x` is the positive partner (E1 ⇒ `x`
-  is + principal; or E0 ⇒ `x` is ERA). SUB aux `a` (α₁, −). There is **no
-  `b`** (owner-confirmed, F-i): the matched SUB carries no α₂ terminal.
+  is + principal: LAM.π / SUP.π / LAZ.π). **Restricted to E1 per the CP-1
+  ruling (owner ruling 2026-12-24, docs/calculus-confluence.md §4): the E0
+  branch (`x` = ERA) is DELETED — R2 remains the sole SUB/ERA rule** (the E0
+  branch matched R2's edge with non-joinable reducts). SUB aux `a` (α₁, −).
+  There is **no `b`** (owner-confirmed, F-i): the matched SUB carries no α₂
+  terminal.
 - **Surgery:** consume SUB; splice `a—x`.
 - **Check:** case analysis on kinds:
   - `a` − principal, `x` + principal: E1 opposite ✓.
   - `a` + aux, `x` + principal: E2 same ✓.
-  - `x` = ERA: E0 ✓ (both `a` kinds).
   All legal. Linearity ✓.
 - **Flags:** F-i — **RESOLVED (owner-confirmed): there is no `b`.** The
   question of `b`'s fate was moot; SUBPOS.dot's `b` (absent from the After,
@@ -617,12 +633,12 @@ redexes: at most edges 1–2 (if `a`/`b` are principal −).
 | R4 ERA/LAZ APP | ✓ | Lemma E (F-f resolved: position-level artifact) |
 | R5 APP/LAM | ✓ | Lemma W ×2 |
 | R6a APP/SUP (x=ERA) | ✓ | Lemma R (F-g: prose confirmed stale) |
-| R6b APP/SUP (general) | ✓ | re-specified per F-j; location pointers (F-n) |
+| R6b APP/SUP (general) | ✓ | re-specified per F-j; location pointers (F-n); non-ERA side-condition (CP-3 ruling) |
 | R7 DUP/LAM | ✓ | re-specified per F-k; Copy Lemma proved; Q1–Q5 ruled |
 | R8 DUP/SUP | ✓ | re-specified per F-l; location pointers; DUP aux free |
-| R9 (APP/DUP)/LAZ DUP | ✓ | E2 ×2 + Lemma R |
+| R9 (APP/DUP)/LAZ DUP | ✓ | E2 ×2 + Lemma R; free-aux side-condition (CP-4 ruling) |
 | R10 APP/LAZ | ✓ | Lemma R + E2 ×2 (F-h: SUB not bare; α₂ pointer) |
-| R11 SUB/(LAM/SUP) | ✓ | case analysis (F-i: no `b`) |
+| R11 SUB/(LAM/SUP) | ✓ | case analysis (F-i: no `b`); E1-only (CP-1 ruling — E0 branch deleted) |
 
 **Preservation is proved for R0, R1, R2, R3, R4, R5, R6a, R6b, R7, R8, R9,
 R10, R11** (thirteen rules plus the R1 family). Nothing is blocked; nothing
@@ -707,6 +723,18 @@ is conditional — Step 2's rule-by-rule analysis is complete.
   recurring source of obstruction. Any future rule must keep its re-wirings
   in the two always-legal zones, or carry an explicit side condition on the
   terminal's kind.
+- **Step-4 ruling write-ins (owner rulings 2026-12-24; docs/calculus-
+  confluence.md §4):** three rulings landed in the final edge lists above —
+  **CP-1**: R11 restricted to E1, the E0 branch (`x` = ERA) deleted (R2 is
+  the sole SUB/ERA rule); **CP-3**: R6b's non-ERA side-condition pinned
+  (`SUP.α₁`, `SUP.α₂` not ERA); **CP-4**: R9's free-aux side-condition
+  pinned (`DUP.α₁`, `DUP.α₂` free — the unforced-thunk DUP of sn.md §7.1
+  species (iii)). CP-2 (the aux-swap ≅ reading) is a formal-net §7
+  amendment, not a rule change. Mirror obligation (td-check §7 discipline):
+  landed in td_check.py (R11's ERA instances removed) and cp_check.py
+  (baseline re-pinned); embed_check.py audited — no-op (its R11 instance is
+  already E1-shaped, R6b's terminals non-ERA, R9 term-level); sn.md §7.1's
+  debt-species list unchanged (side-conditions only narrow matches).
 
 ## 5. Notes carried forward
 
@@ -730,3 +758,9 @@ is conditional — Step 2's rule-by-rule analysis is complete.
   pointers, not port edges), and R10's
   self-pointer (`SUB.α₂ → SUB`) must all
   be expanded into the pure net.
+  **DISCHARGED (Step 6, this session):** every item of this list is
+discharged in docs/calculus-extended.md §2 (Lemma 6.1 + the discharge
+  table — each pointer's unfolding at the absorption site, the extended
+  step it licenses, and the k value), and the simulation obligation
+  (formal-net §6) is proved as Lemma 6.2 (calculus-extended.md §3). The
+  list is unchanged; no edge list here changed.
