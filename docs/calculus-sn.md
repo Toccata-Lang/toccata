@@ -438,4 +438,10 @@ characterization would have to carry the same hypothesis. This is S-a.
   runs (§3.5's list) should precede any claim that Ω is proved by hand; a
   small Python net model enumerating overlaps in small nets (the plan's own
   suggestion) would settle the clone/share question (S-b) empirically as a
-  side effect.
+  side effect. **DONE (search run, Ω not closed):**
+  docs/calculus-sn-search.md — model at tools/net-search/netmodel.py;
+  ~1,320 bounded searches over the §3.5 species plus random seeded/unseeded
+  nets, zero cycles; stalling mechanisms match §3.3–§3.5's predictions;
+  gaps G-1..G-3 recorded there (G-1: port-level forcing is under-formalized
+  in the sources — a Step 6 obligation). S-b is NOT settled by the model
+  (payload-free); it remains an owner ruling.
