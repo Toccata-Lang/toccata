@@ -123,7 +123,7 @@ This is the interaction that enables the elimination of labels. Instead of copyi
 ![NEGLAZOP](interactions/NEGLAZOP.svg)
 
 - **Before:** APP 1 principal connects to LAZ. LAZ aux ports connect to APP 2 and `v`.
-- **After:** APP 2 principal connects to 'v' and it's aux ports connect to 'c' and a SUB node that hold the deferred redex APP 1 and the result of APP 2 and 'v'.
+- **After:** APP 2 principal connects to `v` and its aux ports connect to `c` and a new SUB. The new SUB is not bare: its α₁ port connects to APP 1's principal (APP 1 survives, its aux ports still carrying `a`, `b`), and its α₂ port holds a location pointer back to the SUB node. When APP 2—`v` reduces, the resulting positive value is placed in the location holding the SUB term, and the deferred redex the SUB pointed to — APP 1 and the value — is queued up to be reduced (see SUB/(LAM/SUP)).
 
 ### SUB/(LAM/SUP)
 
