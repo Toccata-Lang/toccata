@@ -47,8 +47,6 @@ const char* tagStr(Tag tag) {
   case VL1: return "VL1";
   case SUP: return "SUP";
   case DUP: return "DUP";
-  case OPX: return "OPX";
-  case OPY: return "OPY";
   case I60: return "I60";
   case F60: return "F60";
   case LAZ: return "LAZ";
@@ -88,14 +86,7 @@ Term newTerm(Tag tag, Lab lab, Location loc) {
     BOOM("Can't create VAL's with 'term-new'\n");
   }
 
-  switch(tag) {
-  case OPX:
-  case OPY:
-    break;
-
-  default:
-    lab = 0;
-  }
+  lab = 0;
 
   u64 loc_bits = ((u64)loc) & LOC_MASK;
   u64 lab_bits = ((u64)lab) & LAB_MASK;
@@ -443,8 +434,6 @@ void moveDuped(Location neg_loc, Term pos) {
   case APP:
   case ERA:
   case DUP:
-  case OPX:
-  case OPY:
     take(neg_loc);
     pushRedex(neg, pos);
     break;
@@ -487,8 +476,6 @@ bool isNegative(Term term) {
   case ERA:
   case APP:
   case DUP:
-  case OPX:
-  case OPY:
     return true;
   default:
     return false;
@@ -517,8 +504,6 @@ Term makePair(Tag tag, Lab lab, Term fst, Term snd) {
     }
     break;
 
-  case OPX:
-  case OPY:
   case APP:
     // Port 1 must be positive
     if (!isPositive(fst)) {
@@ -740,7 +725,7 @@ Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
   // */
   Location resultLoc = portLoc(2, args);
   Tag argsTag = termTag(args);
-  if (argsTag == APP || argsTag == OPY) {
+  if (argsTag == APP) {
     // if 'args' is an APP term
     Location argLoc = portLoc(1, args);
     Term arg = take(argLoc);
@@ -871,7 +856,7 @@ static void eraseBody(Term body) {
   interact(ERA, body);
 }
 
-// ERA interaction for negative triangle nodes (APP, OPX, OPY)
+// ERA interaction for APP
 // All have port structure {+ -}, same behavior: port1→ERA, port2→ERA
 void negERA(Term neg, Term pos) {
   // get the other possible redex queued up
@@ -881,7 +866,7 @@ void negERA(Term neg, Term pos) {
 }
 
 // SUB/ERA interaction - circle node connects to ERA
-// SUB has {- +} polarities — different from APP/OPX/OPY
+// SUB has {- +} polarities — different from APP
 void subERA(Term neg, Term pos) {
   // neg = SUB, pos = ERA
   // SUB: port1=negative, port2=positive
@@ -909,76 +894,6 @@ void dupLeaf(Term neg, Term pos) {
     incRef(pos, 1);
   move(portLoc(1, neg), pos);
   move(portLoc(2, neg), pos);
-}
-
-// OPX/NUM interaction: OPX principal connects to I60 (#)
-// After: # connects to OPY, OPY ports wired: port1=#, port2=b, principal=a
-void opyNum(Term neg, Term pos);
-void opxNum(Term neg, Term pos) {
-  Term arg = swap(portLoc(1, neg), pos);
-  Lab op = termOp(neg);
-  switch (termTag(arg)) {
-  case I60:
-    opyNum(newTerm(OPY, op, portLoc(1, neg)), arg);
-    break;
-
-  case VAR:
-    interact(newTerm(OPY, op, portLoc(1, neg)), arg);
-    break;
-
-  default:
-    pushRedex(newTerm(OPY, op, portLoc(1, neg)), arg);
-  }
-  return;
-}
-
-// OPY/NUM interaction: OPY principal connects to I60 (#)
-// After: b connects to result (#1 op #2)
-void opyNum(Term neg, Term pos) {
-  NativeArgs arityArgs = {0, {}};
-  neg = strictArgs(pos, neg, 1, &arityArgs);
-  if (arityArgs.count != 1) {
-    return;
-  }
-
-  Term x = arityArgs.args[0];
-  Tag yType = termTag(pos);
-  Location ret = portLoc(2, neg);
-  u64 res;
-  Lab op = termOp(neg);
-
-#ifdef SAFETY
-  switch (termTag(x)) {
-  case I60:
-  case F60:
-    break;
-
-  default: {
-    char msg[200];
-    sprintf(msg, "wrong value to OPY: %s", tagStr(termTag(x))); 
-    BOOM(msg);
-  }
-    break;
-  }
-#endif
-
-  switch (yType) {
-  case I60: PERFORM_OP(getU64(x), getU64(pos), op, i64); break;
-    // case F60: PERFORM_OP(x, y, op, f64); break;
-  }
-
-  Term result = newNum(yType, res);
-  // If old value is ERA, swap would erase the result.
-  // Free the pair first, then store result directly.
-  Term old = get(ret);
-  if (termTag(old) == ERA) {
-    Location evenLoc = ret & 0xFFFFFFFE;
-    freePair(evenLoc);  // free pair while ERA is still at ret
-    atomic_store_explicit(&nodeBuff[ret], result, memory_order_relaxed);
-  } else {
-    move(ret, result);
-  }
-  return;
 }
 
 void eraseLazy(Term laz) {
@@ -1016,8 +931,6 @@ void eraseLazy(Term laz) {
   }
     break;
 
-  case OPX:
-  case OPY:
   case APP:
     move(portLoc(1, laz), ERA);
     interact(ERA, take(portLoc(2, laz)));
@@ -1456,13 +1369,11 @@ Term copy(Location cell, Value **visited) {
   case APP:
   case DUP:
   case LAZ:
-  case OPX:
-  case OPY:
   case SUP: {
     // Same claim-then-recurse as LAM, for the pair shapes that occur
     // inside a captured thunk's sub-network (the argsNet APP spine, the
     // self-referencing lazy-DUP loop), other pairs inside the copied
-    // network (SUP, OPX/OPY), and thunks reached directly.
+    // SUP network, and thunks reached directly.
     // Registering before recursing is what makes cycles terminate: a
     // lazy-DUP's ports hold the LAZ header itself, so re-entering through
     // them hits the map and returns a header pointing at the copy -- the
@@ -1814,13 +1725,6 @@ void *normalize(void *v) {
   return res;
 }
 
-Term makeOp(Lab op, Term x, Term y) {
-  Term t = makePair(OPX, op, y, SUB);
-  Term ret = newTerm(VAR, 0, portLoc(2, t));
-  swap(termLoc(ret), makePair(LAZ, 0, t, x));
-  return ret;
-}
-
 // For testing/debugging only
 void printRawTerm(Term t) {
   if (t == 0) {
@@ -1999,8 +1903,6 @@ void hvmInit(u64 size) {
 
   interactions[APP][LAM] = &appLam;
   interactions[APP][ERA] = &negERA;
-  interactions[OPX][ERA] = &negERA;
-  interactions[OPY][ERA] = &negERA;
   interactions[SUB][ERA] = &subERA;
   interactions[ERA][I60] = &eraLeaf;
   interactions[ERA][F60] = &eraLeaf;
@@ -2008,11 +1910,7 @@ void hvmInit(u64 size) {
   interactions[ERA][SUP] = &eraSup;
   interactions[ERA][VAR] = &eraVar;
   interactions[DUP][I60] = &dupLeaf;
-  interactions[OPX][I60] = &opxNum;
-  interactions[OPY][I60] = &opyNum;
   interactions[APP][SUP] = &negSup;
-  interactions[OPX][SUP] = &negSup;
-  interactions[OPY][SUP] = &negSup;
   interactions[DUP][LAM] = &dupLam;
   interactions[DUP][SUP] = &dupSup;
   interactions[DUP][VAL] = &dupLeaf;
@@ -2023,8 +1921,6 @@ void hvmInit(u64 size) {
   interactions[APP][VL1] = &appVal;
   interactions[APP][REF] = &appRef;
   interactions[APP][VAR] = &negVar;
-  interactions[OPX][VAR] = &negVar;
-  interactions[OPY][VAR] = &negVar;
   interactions[DUP][VAR] = &negVar;
   interactions[DUP][REF] = &dupLeaf;
   interactions[ERA][REF] = &nop;

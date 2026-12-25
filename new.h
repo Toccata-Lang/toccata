@@ -81,8 +81,6 @@ char *refName(Term ref);
 #define VL1 0x08 // positive native value alias
 #define REF 0x09 // positive reference
 #define ERA 0x0b // negative eraser
-#define OPX 0x0c // negative operation {+ -}
-#define OPY 0x0d // negative operation {+ -}
 #define I60 0x0e // positive 56 bit int
 #define F60 0x0f // positive 56 bit float
 typedef u32 Tag; // Tag is now just an unsigned integer

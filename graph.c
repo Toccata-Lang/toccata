@@ -62,7 +62,7 @@ unsigned downBranch(Term tree, unsigned pt, unsigned graphNum, unsigned nodeNum)
   Tag bt = termTag(branch);
   Lab l = termLab(tree);
 
-  if (pt == 2 && (t == APP || t == OPX || t == OPY) && bt == LAZ) {
+  if (pt == 2 && t == APP && bt == LAZ) {
     fprintf(dotFile, "x%d_%x:s -- x%d_%x:se\n", graphNum, branchNode, graphNum, nodeNum);
   } else {
     if (branchNode != 65536 ) {
@@ -237,8 +237,6 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
 
     case SUP:
     case DUP: 
-    case OPX:
-    case OPY:
     case LAZ:
     case LAM:
     case APP: {
@@ -248,9 +246,7 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
       } else
 	snprintf(xLbl, 95, "%x:", nodeNum);
 
-      if (t == OPX || t == OPY) {
-	fprintf(dotFile, nodeXlblFormat, graphNum, nodeNum, opLabels[lab], 0, xLbl);
-      } else if (t == SUP || t == DUP) {
+      if (t == SUP || t == DUP) {
 	fprintf(dotFile, "x%d_%x [label=\"%s\",  height=0.5, width=0.5, fixedsize=true,  shape=triangle, color=red, orientation=%d, xlabel=\"%s\"]\n" , graphNum, nodeNum, nodeLabels[t], 0, xLbl);
       } else {
 	fprintf(dotFile, nodeXlblFormat, graphNum, nodeNum, nodeLabels[t], 0, xLbl);
