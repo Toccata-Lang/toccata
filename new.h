@@ -33,8 +33,10 @@ typedef atomic_uint_least64_t a64;
 #define VAL_MASK 0x7ULL
 #define VOID 0
 
-// Term is a 64-bit value: a pointer (Location) with the Tag in the
-// lowest 4 bits. Pairs are 16-byte aligned, so the tag bits are free.
+// Term is a 64-bit value: the Location (byte address) shifted left by 1
+// with the 4-bit Tag in the low bits. Cell addresses are 8-byte aligned
+// (bits [2:0] == 0), so (Location << 1) leaves bits [3:0] free for the tag
+// and moves the port bit from bit 3 to bit 4. See newTerm/termLoc in new.c.
 typedef u64 Term;
 
 // Define empty free list marker (0 is never a valid Location)
@@ -122,6 +124,8 @@ extern __thread Pairs pairs;
 void hvmInit(u64 size);
 void hvmFree(void);
 void hvmReset(void);
+// Peak heap usage in cells (bump-pointer offset from base / CELL_STRIDE).
+u64 hvmPeakNodes(void);
 void initFreeList(u64 start, u64 end);
 Location allocPair(void);
 void freePair(Location loc);

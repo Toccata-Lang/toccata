@@ -20,12 +20,14 @@ unsigned nodeCount = 0;
 a64 rdxCount;
 FILE *dotFile;
 
-// Each port cell is 16 bytes (only the first 8 used) so that every cell
-// address is 16-byte aligned and the low 4 bits of a Location are always
-// free for the Term tag. A pair is two consecutive cells (32 bytes); the
-// heap base is aligned to PAIR_STRIDE in hvmInit so pair bases (and thus
-// cell -> pair rounding in freeLoc) are exact.
-#define CELL_STRIDE (2 * sizeof(a64))
+// Each port cell is 8 bytes (one a64). A pair is two consecutive cells
+// (16 bytes); the heap base is aligned to PAIR_STRIDE in hvmInit so pair
+// bases (and thus cell -> pair rounding in freeLoc) are exact. A Term
+// stores the cell address shifted left by 1 with the 4-bit tag in the low
+// bits: cell addresses are 8-byte aligned (bits [2:0] == 0), so (addr << 1)
+// has bits [3:0] == 0 (room for the tag) and the port bit moves from bit 3
+// to bit 4, clear of the tag. termLoc undoes the shift.
+#define CELL_STRIDE sizeof(a64)
 #define PAIR_STRIDE (2 * CELL_STRIDE)
 
 // Global heap
@@ -97,7 +99,9 @@ Term newTerm(Tag tag, Lab lab, Location loc) {
     BOOM("Can't create VAL's with 'term-new'\n");
   }
 
-  return ((u64)loc & ~((u64)TAG_MASK)) | ((u64)tag & TAG_MASK);
+  // Shift the byte address left by 1 so the 4-bit tag fits in the low bits
+  // (addresses are 8-byte aligned, so addr << 1 leaves bits [3:0] == 0)
+  return ((u64)loc << 1) | ((u64)tag & TAG_MASK);
 }
 
 // Get the tag of a term
@@ -137,7 +141,8 @@ Location termLoc(Term term) {
     BOOM(msg);
   }
 #endif
-  return (Location)(term & ~((u64)TAG_MASK));
+  // Undo the newTerm shift: strip the tag, then shift right by 1
+  return (Location)((term & ~((u64)TAG_MASK)) >> 1);
 }
 
 Location portLoc(u64 n, Term trm) {
@@ -216,7 +221,8 @@ void freePair(Location loc) {
   Location currTop = freeList;
   // Set up the node to point to the current head (EMPTY_FREE_LIST when the
   // list was empty, which terminates the next pop)
-  Term entry = ((u64)currTop & ~((u64)TAG_MASK)) | ERA;
+  // Free-list links are terms too: shift the head address left by 1, tag with ERA
+  Term entry = (((u64)currTop << 1) & ~((u64)TAG_MASK)) | ERA;
 #ifdef NON_ATOMIC
   *(u64 *)(uintptr_t)loc = entry;
 #else
@@ -244,7 +250,8 @@ Location allocPair(void) {
     // Get the next free pair location (the entry carries the ERA tag, so
     // mask it off directly instead of going through termLoc)
     Term next = get(loc);
-    freeList = (Location)(next & ~((u64)TAG_MASK));
+    // Strip the ERA tag and undo the address shift
+    freeList = (Location)((next & ~((u64)TAG_MASK)) >> 1);
   }
   return loc;
 }
@@ -1837,6 +1844,15 @@ a64* get_buff(void) {
 }
 #endif
 
+// Peak heap usage as a node (cell) count: the bump pointer's byte offset
+// from the heap base, in cells. Mirrors the old cell-index buffEnd so the
+// "remaining nodes" diagnostic stays a small, meaningful number instead of
+// an absolute address.
+u64 hvmPeakNodes(void) {
+  return (u64)(atomic_load_explicit(&buffEnd, memory_order_relaxed) -
+               (Location)(uintptr_t)nodeBuff) / CELL_STRIDE;
+}
+
 void spawn_threads() {
   /*
     long num_cores = 1; // sysconf(_SC_NPROCESSORS_ONLN);, tmp
@@ -2039,7 +2055,7 @@ void printFreeList(void) {
         printf("(INVALID: not ERA) ");
         break;
       }
-      ptr = (Location)(next & ~((u64)TAG_MASK));
+      ptr = (Location)((next & ~((u64)TAG_MASK)) >> 1);
       count++;
     }
   }
