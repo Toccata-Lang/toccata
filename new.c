@@ -108,15 +108,6 @@ Tag termTag(Term term) {
     return t;
 }
 
-// Get the label of a term
-Lab termOp(Term term) {
-  return (Lab)((term >> TAG_SIZE) & LAB_MASK);
-}
-
-Lab termLab(Term term) {
-  return 0;
-}
-
 char hasLocation(Term tree) {
   if (tree == SUB)
     return 0;
@@ -1023,13 +1014,12 @@ void negSup(Term neg, Term sup) {
     Term arg = take(portLoc(1, neg));
     Location ret = portLoc(2, neg);
     Term dp1 = makeLazyDup(supLab, arg);
-    Lab negLab = termOp(neg);
-    Term cn1 = makePair(negTag, negLab,
+    Term cn1 = makePair(negTag, 0,
 			 newTerm(VAR, 0, portLoc(1, dp1)),
 			 SUB);
     Term lz1 = makePair(LAZ, 0, cn1, tm1);
     swap(portLoc(2, cn1), lz1);
-    Term cn2 = makePair(negTag, negLab,
+    Term cn2 = makePair(negTag, 0,
 			 newTerm(VAR, 0, portLoc(2, dp1)),
 			 SUB);
     swap(portLoc(2, cn2), makePair(LAZ, 0, cn2, tm2));

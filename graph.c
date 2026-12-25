@@ -60,7 +60,7 @@ unsigned downBranch(Term tree, unsigned pt, unsigned graphNum, unsigned nodeNum)
     branchNode = graphSubDown(graphNum, loc, branch);
 
   Tag bt = termTag(branch);
-  Lab l = termLab(tree);
+  Lab l = 0;
 
   if (pt == 2 && t == APP && bt == LAZ) {
     fprintf(dotFile, "x%d_%x:s -- x%d_%x:se\n", graphNum, branchNode, graphNum, nodeNum);
@@ -141,7 +141,7 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
     nodeNum = otherNodes++;
   }
 
-  Lab lab = termLab(tree);
+  Lab lab = 0;
   switch(t) {
   case VAR: {
     Location loc = termLoc(tree);
@@ -240,7 +240,7 @@ unsigned graphSubDown(unsigned graphNum, unsigned nodeNum, Term tree) {
     case LAZ:
     case LAM:
     case APP: {
-      Lab lab = termLab(tree);
+      Lab lab = 0;
       if (t == DUP || t == SUP || t == LAM || t == APP || t == LAZ) {
 	snprintf(xLbl, 95, "%x:\n%d", nodeNum, lab);
       } else
@@ -321,7 +321,7 @@ unsigned graphDown(char *title, Term root, unsigned currNodeCount, unsigned grap
   case LAM: {
     unsigned nodeNum = otherNodes++;
     Location rootNode = termLoc(root);
-    Lab rootLab = termLab(root);
+    Lab rootLab = 0;
     snprintf(xLbl, 95, "%x:\n%d", rootNode, rootLab);
     fprintf(dotFile, nodeXlblFormat, graphNum, nodeNum, "L", 0, xLbl);
     fprintf(dotFile, "{rank=min; x%d_%x;}\n", graphNum, nodeNum);
