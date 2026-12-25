@@ -3528,7 +3528,7 @@ int main (int argc, char **argv) {
       case SUP: {
 	Location loc = termLoc(result);
 	fprintf(stderr, "bad result SUP pair\n");
-	Term newResult = take(loc + 1) ;
+	Term newResult = take(portLoc(2, result)) ;
 	alts[altsCount++] = newResult;
 	newResult = take(loc) ;
 	result = newResult;

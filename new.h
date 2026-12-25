@@ -23,31 +23,22 @@ extern unsigned hght;
 typedef uint64_t u64;
 typedef int64_t i64;
 typedef uint32_t u32;
-typedef uint32_t Location;
+typedef uint64_t Location; // a byte address pointing into the a64 heap
 typedef uint32_t Lab;
 typedef atomic_uint_least64_t a64;
 
 // Bit layout constants
 #define TAG_SIZE 4
-#define LAB_SIZE 28
-#define LOC_SIZE 32
 #define TAG_MASK 0xFULL
-#define LAB_MASK 0xFFFFFFFULL
-#define LOC_MASK 0xFFFFFFFFULL
 #define VAL_MASK 0x7ULL
 #define VOID 0
 
-// Term is a 64-bit value:
-// - Highest 32 bits: Location
-// - Next 28 bits: Label
-// - Lowest 4 bits: Tag
+// Term is a 64-bit value: a pointer (Location) with the Tag in the
+// lowest 4 bits. Pairs are 16-byte aligned, so the tag bits are free.
 typedef u64 Term;
 
-// Define empty free list marker
-#define EMPTY_FREE_LIST 0xFFFFFFFE
-#define LOCK_FREE_LIST 0xFFFFFFFF
-
-#define LOCK_REDEX_STACK 0xFFFFFFFF
+// Define empty free list marker (0 is never a valid Location)
+#define EMPTY_FREE_LIST 0
 extern a64 waiting;
 
 // Global VM state
@@ -137,6 +128,7 @@ void freePair(Location loc);
 Term makePair(Tag tag, Lab lab, Term fst, Term snd);
 const char* tagStr(Tag tag);
 Term termNew(Tag tag, Lab lab, Location loc);
+// 'lab' is ignored (labels are no longer stored in Terms)
 Term newTerm(Tag tag, Lab lab, Location loc);
 #ifdef SAFETY
 Term termVal(Term val);
@@ -144,7 +136,6 @@ Term termVal(Term val);
 #define termVal(x) (x)
 #endif
 Tag termTag(Term term);
-Lab termLab(Term term);
 Location termLoc(Term term);
 Location portLoc(u64 n, Term trm);
 // Check term polarity

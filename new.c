@@ -1,5 +1,6 @@
 #include <string.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include "new.h"
 #include "runtime3.h"
 #include "graph.h"
@@ -19,14 +20,23 @@ unsigned nodeCount = 0;
 a64 rdxCount;
 FILE *dotFile;
 
+// Each port cell is 16 bytes (only the first 8 used) so that every cell
+// address is 16-byte aligned and the low 4 bits of a Location are always
+// free for the Term tag. A pair is two consecutive cells (32 bytes); the
+// heap base is aligned to PAIR_STRIDE in hvmInit so pair bases (and thus
+// cell -> pair rounding in freeLoc) are exact.
+#define CELL_STRIDE (2 * sizeof(a64))
+#define PAIR_STRIDE (2 * CELL_STRIDE)
+
 // Global heap
 #ifdef NON_ATOMIC
 static u64* nodeBuff = NULL;
 #else
 static a64* nodeBuff = NULL;
 #endif
-a64 buffEnd = 0; // Only need to track the end of the node space.
-static u64 buffSize = 0; // Size of the main buffer for bounds checking
+a64 buffEnd = 0; // Byte offset of the end of the node space.
+static u64 buffSize = 0; // Usable size of the main buffer in bytes, for bounds checking
+static void *nodeBuffRaw = NULL; // The calloc'd pointer, for hvmFree
 
 // Free list for O(1) pair allocation
 __thread Location freeList = EMPTY_FREE_LIST; // Head of the free list (atomic for thread safety)
@@ -81,22 +91,13 @@ void badrdx(Term neg, Term pos) {
 }
 
 // Create a new term with given tag, label, and location
+// 'lab' is ignored: labels are no longer stored in Terms.
 Term newTerm(Tag tag, Lab lab, Location loc) {
   if (tag == VAL) {
     BOOM("Can't create VAL's with 'term-new'\n");
   }
 
-  lab = 0;
-
-  u64 loc_bits = ((u64)loc) & LOC_MASK;
-  u64 lab_bits = ((u64)lab) & LAB_MASK;
-  u64 tag_bits = ((u64)tag) & TAG_MASK;
-
-  Term r = (loc_bits << (TAG_SIZE + LAB_SIZE)) |
-    (lab_bits << TAG_SIZE) |
-    tag_bits;
-
-  return r;
+  return ((u64)loc & ~((u64)TAG_MASK)) | ((u64)tag & TAG_MASK);
 }
 
 // Get the tag of a term
@@ -136,7 +137,7 @@ Location termLoc(Term term) {
     BOOM(msg);
   }
 #endif
-  return (Location)(term >> (TAG_SIZE + LAB_SIZE));
+  return (Location)(term & ~((u64)TAG_MASK));
 }
 
 Location portLoc(u64 n, Term trm) {
@@ -146,7 +147,7 @@ Location portLoc(u64 n, Term trm) {
     BOOM("");
   }
 #endif
-  return n + termLoc(trm) - 1;
+  return termLoc(trm) + (n - 1) * CELL_STRIDE;
 }
 
 void pushRedex(Term neg, Term pos) {
@@ -192,9 +193,9 @@ bool popRedex(Term* neg, Term* pos) {
 // Get term at location
 Term get(Location loc) {
 #ifdef NON_ATOMIC
-  Term result = nodeBuff[loc];
+  Term result = *(u64 *)(uintptr_t)loc;
 #else
-  Term result = atomic_load_explicit(&nodeBuff[loc], memory_order_relaxed);
+  Term result = atomic_load_explicit((a64 *)(uintptr_t)loc, memory_order_relaxed);
 #endif
   return result;
 }
@@ -207,76 +208,56 @@ void freePair(Location loc) {
 
   // Clear the second cell
 #ifdef NON_ATOMIC
-  nodeBuff[loc + 1] = VOID;
+  *(u64 *)(uintptr_t)(loc + CELL_STRIDE) = VOID;
 #else
-  atomic_store_explicit(&nodeBuff[loc + 1], VOID, memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)(loc + CELL_STRIDE), VOID, memory_order_relaxed);
 #endif
 
-  Location currTop;
-  do {
-    currTop = freeList;
-    switch(currTop) {
-    case LOCK_FREE_LIST:
-      break;
-
-    default:
-      // Set up the node to point to the current head
+  Location currTop = freeList;
+  // Set up the node to point to the current head (EMPTY_FREE_LIST when the
+  // list was empty, which terminates the next pop)
+  Term entry = ((u64)currTop & ~((u64)TAG_MASK)) | ERA;
 #ifdef NON_ATOMIC
-      nodeBuff[loc] = newTerm(ERA, 0xFF, currTop);
+  *(u64 *)(uintptr_t)loc = entry;
 #else
-      atomic_store_explicit(&nodeBuff[loc], newTerm(ERA, 0xFF, currTop), memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)loc, entry, memory_order_relaxed);
 #endif
-      freeList = loc;
-      break;
-    }
-  } while (currTop == LOCK_FREE_LIST);
+  freeList = loc;
 }
 
-// Allocate a pair from the free list - O(1)
+// Allocate a pair from the free list or by bumping the heap - O(1)
 // By popping a value from the free stack
 Location allocPair(void) {
 #ifdef SAFETY
   atomic_fetch_add_explicit(&glblAlloced, 1, memory_order_relaxed);
 #endif
-  Location loc;
-  do {
-    loc = freeList;
-    switch(loc) {
-    case LOCK_FREE_LIST:
-      break;
-
-    case EMPTY_FREE_LIST:
-      loc = atomic_fetch_add_explicit(&buffEnd, 2, memory_order_relaxed);
-      // printf("new pair: %d\n", loc);
-      // Check if we have space in the buffer
-      if (loc >= buffSize) {
-	fprintf(stderr, "Error: Not enough space to allocate pair. buffEnd=%u, buffSize=%lu\n",
-		loc, buffSize);
-	BOOM("");
-      }
-      break;
-
-    default: {
-      // Get the next free pair location
-      Term next = get(loc);
-      freeList = (Location)(next >> (TAG_SIZE + LAB_SIZE));
+  Location loc = freeList;
+  if (loc == EMPTY_FREE_LIST) {
+    loc = (Location)atomic_fetch_add_explicit(&buffEnd, PAIR_STRIDE, memory_order_relaxed);
+    // Check if we have space in the buffer
+    if (loc >= (Location)(uintptr_t)nodeBuff + buffSize) {
+      fprintf(stderr, "Error: Not enough space to allocate pair. buffEnd=%" PRIu64 ", buffSize=%" PRIu64 "\n",
+	      loc, buffSize);
+      BOOM("");
     }
-      break;
-    }
-  } while (loc == LOCK_FREE_LIST);
-  // printf("alloc: %x\n", loc);
-  return (Location)loc;
+  } else {
+    // Get the next free pair location (the entry carries the ERA tag, so
+    // mask it off directly instead of going through termLoc)
+    Term next = get(loc);
+    freeList = (Location)(next & ~((u64)TAG_MASK));
+  }
+  return loc;
 }
 
 void freeLoc(Location loc) {
 #ifdef NON_ATOMIC
-  nodeBuff[loc] = VOID;
+  *(u64 *)(uintptr_t)loc = VOID;
 #else
-  atomic_store_explicit(&nodeBuff[loc], VOID, memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)loc, VOID, memory_order_relaxed);
 #endif
-  Location evenLoc = loc & 0xFFFFFFFE;
-  if (get(evenLoc) == VOID && get(evenLoc + 1) == VOID) {
-    freePair(evenLoc);
+  Location pairLoc = loc & ~(PAIR_STRIDE - 1);
+  if (get(pairLoc) == VOID && get(pairLoc + CELL_STRIDE) == VOID) {
+    freePair(pairLoc);
   }
 }
 
@@ -330,10 +311,10 @@ Term swap(Location loc, Term term) {
     BOOM("bad swap");
 #endif
 #ifdef NON_ATOMIC
-  Term result = nodeBuff[loc];
-  nodeBuff[loc] = term;
+  Term result = *(u64 *)(uintptr_t)loc;
+  *(u64 *)(uintptr_t)loc = term;
 #else
-  Term result = atomic_exchange_explicit(&nodeBuff[loc], term, memory_order_relaxed);
+  Term result = atomic_exchange_explicit((a64 *)(uintptr_t)loc, term, memory_order_relaxed);
 #endif
   if (termTag(result) == SUB && result != SUB) {
     Term neg = get(portLoc(1, result));
@@ -394,14 +375,14 @@ void move(Location negLoc, Term pos) {
 #ifdef SAFETY
   if (pos != ERA && isNegative(pos)) {
     char s[50];
-    sprintf(s,"trying to move a negative to location %.3x: %p", negLoc, (void *)neg);
+    sprintf(s,"trying to move a negative to location %" PRIu64 ": %p", negLoc, (void *)neg);
     BOOM(s);
   }
   if (neg != ERA && isPositive(neg)) {
     char s[50];
     printTerm("moved pos", pos);
     printTerm("pos at neg", neg);
-    sprintf(s,"found positive at move target %.3x: %p", negLoc, (void *)neg);
+    sprintf(s,"found positive at move target %" PRIu64 ": %p", negLoc, (void *)neg);
     BOOM(s);
   }
 #endif
@@ -557,11 +538,11 @@ Term makePair(Tag tag, Lab lab, Term fst, Term snd) {
 
   // Store terms in their respective ports
 #ifdef NON_ATOMIC
-  nodeBuff[loc] = fst;
-  nodeBuff[loc + 1] = snd;
+  *(u64 *)(uintptr_t)loc = fst;
+  *(u64 *)(uintptr_t)(loc + CELL_STRIDE) = snd;
 #else
-  atomic_store_explicit(&nodeBuff[loc], fst, memory_order_relaxed);
-  atomic_store_explicit(&nodeBuff[loc + 1], snd, memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)loc, fst, memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)(loc + CELL_STRIDE), snd, memory_order_relaxed);
 #endif
 
   Term newPair = newTerm(tag, lab, loc);
@@ -704,7 +685,7 @@ Term strictArgs(Term ref, Term args, int expected, NativeArgs *argsStruct) {
   if (expected == 1) {
     if (refName != NULL) {
       char msg[200];
-      sprintf(msg, "%s %03x:", refName, termLoc(args));
+      sprintf(msg, "%s %" PRIu64 ":", refName, termLoc(args));
       graphDown(msg, args);
     } else {
       graphDown("unknown", args);
@@ -1131,9 +1112,9 @@ unsigned newDupLabel() {
 
 static void fcStore(Location loc, Term term) {
 #ifdef NON_ATOMIC
-  nodeBuff[loc] = term;
+  *(u64 *)(uintptr_t)loc = term;
 #else
-  atomic_store_explicit(&nodeBuff[loc], term, memory_order_relaxed);
+  atomic_store_explicit((a64 *)(uintptr_t)loc, term, memory_order_relaxed);
 #endif
 }
 
@@ -1182,7 +1163,7 @@ static Term fcVisitedGet(Value *root, Term key) {
 // visited map's root through and returning the (possibly replaced) root
 static Value *fcOutsideVarsLoc(Location L, Vector *out, Value *root);
 static Value *fcOutsidePort(Location L, u32 port, Vector *out, Value *root) {
-  Term p = get(L + port);
+  Term p = get(L + port * CELL_STRIDE);
 
   while (termTag(p) == VAR) {
     Location next = termLoc(p);
@@ -1370,33 +1351,33 @@ Term copy(Location cell, Value **visited) {
     // self-reference is restored with no special case.
     Location newBase = allocPair();
     *visited = fcVisitedAdd(*visited, key, newI60(newBase));
-    *visited = fcVisitedAdd(*visited, newI60(L + 1), newI60(newBase + 1));
+    *visited = fcVisitedAdd(*visited, newI60(L + CELL_STRIDE), newI60(newBase + CELL_STRIDE));
     Term leftCopy = copy(L, visited);
-    Term rghtCopy = copy(L + 1, visited);
+    Term rghtCopy = copy(L + CELL_STRIDE, visited);
     fcStore(newBase, leftCopy);
-    fcStore(newBase + 1, rghtCopy);
+    fcStore(newBase + CELL_STRIDE, rghtCopy);
     if (srcTag == DUP) {
       if (termTag(leftCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
-	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	*visited = fcVisitedRmv(*visited, newI60(L + CELL_STRIDE));
 	return rghtCopy;
       } else if (termTag(rghtCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
-	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	*visited = fcVisitedRmv(*visited, newI60(L + CELL_STRIDE));
 	return leftCopy;
       }
     } else if (srcTag == SUP) {
       if ( termTag(leftCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
-	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	*visited = fcVisitedRmv(*visited, newI60(L + CELL_STRIDE));
 	return rghtCopy;
       } else if (termTag(rghtCopy) == ERA) {
 	freePair(newBase);
 	*visited = fcVisitedRmv(*visited, key);
-	*visited = fcVisitedRmv(*visited, newI60(L + 1));
+	*visited = fcVisitedRmv(*visited, newI60(L + CELL_STRIDE));
 	return leftCopy;
       }
     }
@@ -1519,8 +1500,8 @@ Term copy(Location cell, Value **visited) {
 	  Term laz = makePair(LAZ, 0, newDup,
 			      swap(cell, newTerm(VAR, 0, B)));
 	  fcStore(B, laz);
-	  fcStore(B + 1, laz);
-	  return newTerm(VAR, 0, B + 1);
+	  fcStore(B + CELL_STRIDE, laz);
+	  return newTerm(VAR, 0, B + CELL_STRIDE);
 	}
       }
       Location B = allocPair();
@@ -1528,9 +1509,9 @@ Term copy(Location cell, Value **visited) {
       // the ports so the self-reference (the spine's p2 holding this LAZ
       // header) remaps into the copy and the cycle terminates
       *visited = fcVisitedAdd(*visited, newI60(P), newI60(B));
-      *visited = fcVisitedAdd(*visited, newI60(P + 1), newI60(B + 1));
+      *visited = fcVisitedAdd(*visited, newI60(P + CELL_STRIDE), newI60(B + CELL_STRIDE));
       fcStore(B, copy(P, visited));
-      fcStore(B + 1, copy(P + 1, visited));
+      fcStore(B + CELL_STRIDE, copy(P + CELL_STRIDE, visited));
       // the spine copy registered the copy's landing slot for tLoc
       Term land = fcVisitedGet(*visited, newI60(tLoc));
       if (land != 0)
@@ -1731,7 +1712,7 @@ void printRawTerm(Term t) {
 
     case SUB:
       if (t != SUB) {
-	fprintf(stderr, "%s %x %.3lx", tagStr(tag), lab, (t >> (TAG_SIZE + LAB_SIZE)));
+	fprintf(stderr, "%s %x %" PRIu64, tagStr(tag), lab, termLoc(t));
       } else
 	fprintf(stderr, "%s %x", tagStr(tag), lab);
       break;
@@ -1756,7 +1737,7 @@ void printRawTerm(Term t) {
       // break;
 
     default:
-      fprintf(stderr, "%s %x %.3x", tagStr(tag), lab, termLoc(t));
+      fprintf(stderr, "%s %x %" PRIu64, tagStr(tag), lab, termLoc(t));
       break;
     }
   }
@@ -1785,7 +1766,7 @@ void printTerm(const char* prefix, Term term) {
     break;
 
   case VAR:
-    fprintf(stderr, "  Location: %.3x\n", termLoc(term));
+    fprintf(stderr, "  Location: %" PRIu64 "\n", termLoc(term));
     // If this is a pair, print its contents
     if (termLoc(term) >= 0) {
       Term first = get(portLoc(1, term));
@@ -1797,7 +1778,7 @@ void printTerm(const char* prefix, Term term) {
 
   case SUP:
     if (lab == 1 || lab == 2) {
-      fprintf(stderr, "  Location: %.3x\n", termLoc(term));
+      fprintf(stderr, "  Location: %" PRIu64 "\n", termLoc(term));
       fprintf(stderr, "  Label: %.3x\n", lab);
       Term first = get(portLoc(1, term));
       Term second = get(portLoc(2, term));
@@ -1806,7 +1787,7 @@ void printTerm(const char* prefix, Term term) {
       printRawTerm(second);
       fprintf(stderr, "\n");
     } else {
-      fprintf(stderr, "  Location: %.3x\n", termLoc(term));
+      fprintf(stderr, "  Location: %" PRIu64 "\n", termLoc(term));
       fprintf(stderr, "  Label: %.3x\n", lab);
       // If this is a pair, print its contents
       if (termLoc(term) >= 0) {
@@ -1827,7 +1808,7 @@ void printTerm(const char* prefix, Term term) {
       break;
     
   default:
-    fprintf(stderr, "  Location: %.3x\n", termLoc(term));
+    fprintf(stderr, "  Location: %" PRIu64 "\n", termLoc(term));
     fprintf(stderr, "  Label: %.3x\n", lab);
     // If this is a pair, print its contents
     if (termLoc(term) >= 0) {
@@ -1880,16 +1861,24 @@ void hvmInit(u64 size) {
   }
   fprintf(dotFile, "graph grammar {\nranksep=0.1\n");
 
-#ifdef NON_ATOMIC
-  nodeBuff = (u64*)calloc(size, sizeof(a64));
-#else
-  nodeBuff = (a64*)calloc(size, sizeof(a64));
-#endif
-  if (!nodeBuff) {
+  void *raw = calloc(size, sizeof(a64));
+  if (!raw) {
     fprintf(stderr, "Failed to allocate memory\n");
     BOOM("");
   }
-  buffSize = size;
+  nodeBuffRaw = raw;
+  // Round the heap base up to PAIR_STRIDE so every pair/cell address is
+  // properly aligned (calloc only guarantees 16-byte alignment)
+  uintptr_t base = ((uintptr_t)raw + (PAIR_STRIDE - 1)) & ~(uintptr_t)(PAIR_STRIDE - 1);
+#ifdef NON_ATOMIC
+  nodeBuff = (u64*)base;
+#else
+  nodeBuff = (a64*)base;
+#endif
+  buffSize = size * sizeof(a64) - (base - (uintptr_t)raw);
+  // Bump allocation hands out absolute addresses; start past cell 0 so
+  // Location 0 can serve as the empty-free-list sentinel
+  atomic_store_explicit(&buffEnd, base + PAIR_STRIDE, memory_order_relaxed);
 
   interactions[APP][LAM] = &appLam;
   interactions[APP][ERA] = &negERA;
@@ -1935,7 +1924,8 @@ void hvmFree(void) {
     return;
   }
 
-  free(nodeBuff);
+  free(nodeBuffRaw);
+  nodeBuffRaw = NULL;
   nodeBuff = NULL;
 
   fprintf(dotFile, "}\n");
@@ -1951,10 +1941,10 @@ void hvmReset(void) {
 
   // Clear memory to prevent stale data
   // memset(nodeBuff, 0, buffSize * sizeof(Term));
-  memset(nodeBuff, 0, buffSize * sizeof(Term));
+  memset(nodeBuff, 0, buffSize);
 
-  // Reset node index
-  atomic_store_explicit(&buffEnd, 2, memory_order_relaxed);;
+  // Reset the bump-allocation pointer (past cell 0, the free-list sentinel)
+  atomic_store_explicit(&buffEnd, (a64)(uintptr_t)nodeBuff + PAIR_STRIDE, memory_order_relaxed);;
 
   // Initialize the free list (initially empty)
   freeList = EMPTY_FREE_LIST;
@@ -1975,9 +1965,9 @@ void checkBuff() {
     return;
   }
   unsigned leaks = 0;
-  for (Location i = 0; i < buffEnd; i += 2) {
-    Term t1 = buff[i];
-    if (termTag(t1) != ERA || buff[i + 1] != 0) {
+  for (Location i = (Location)(uintptr_t)buff; i < (Location)atomic_load_explicit(&buffEnd, memory_order_relaxed); i += PAIR_STRIDE) {
+    Term t1 = get(i);
+    if (termTag(t1) != ERA || get(i + CELL_STRIDE) != 0) {
       leaks++;
     }
   }
@@ -2002,17 +1992,17 @@ void printBuff(Location start, Location end) {
     return;
   }
   if (start >= end) {
-    fprintf(stderr, "Invalid range: start=%u end=%u\n", start, end);
+    fprintf(stderr, "Invalid range: start=%" PRIu64 " end=%" PRIu64 "\n", start, end);
     return;
   }
-  fprintf(stderr, "nodeBuff contents from %u to %u:\n", start, end);
-  for (Location i = start; i < end; i += 2) {
-    Term t1 = buff[i];
-    if (t1 != 0xFF || buff[i + 1] != 0) {
-      fprintf(stderr," %.3x  ", i);
+  fprintf(stderr, "nodeBuff contents from %" PRIu64 " to %" PRIu64 ":\n", start, end);
+  for (Location i = start; i < end; i += PAIR_STRIDE) {
+    Term t1 = get(i);
+    if (t1 != 0xFF || get(i + CELL_STRIDE) != 0) {
+      fprintf(stderr," %" PRIu64 "  ", i);
       printRawTerm(t1);
       fprintf(stderr,"  ");
-      printRawTerm(buff[i + 1]);
+      printRawTerm(get(i + CELL_STRIDE));
       fprintf(stderr,"\n");
     }
   }
@@ -2020,9 +2010,8 @@ void printBuff(Location start, Location end) {
 }
 
 void pb() {
-  printBuff(0, buffEnd);
+  printBuff((Location)(uintptr_t)nodeBuff, (Location)atomic_load_explicit(&buffEnd, memory_order_relaxed));
 }
-
 void pr() {
   fprintf(stderr, "Redexes: %d\n", pairs.count);
   for (int i = 0; i < pairs.count; i++) {
@@ -2044,13 +2033,13 @@ void printFreeList(void) {
     printf("EMPTY ");
   } else {
     while (ptr != EMPTY_FREE_LIST && count < 100) { // Limit to prevent infinite loops
-      printf("%u -> ", ptr);
+      printf("%" PRIu64 " -> ", ptr);
       Term next = get(ptr);
       if (termTag(next) != ERA) {
         printf("(INVALID: not ERA) ");
         break;
       }
-      ptr = (Location)(next >> (TAG_SIZE + LAB_SIZE));
+      ptr = (Location)(next & ~((u64)TAG_MASK));
       count++;
     }
   }
